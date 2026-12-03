@@ -34,12 +34,16 @@ analytics.init()
 // The planner funnel is where anonymous visitors drop off before they ever
 // sign up, so replay starts on entering it rather than only on login.
 const REPLAY_PATHS = ['/planner', '/plan/preview', '/example-build']
+// Ad visitors are recorded from the landing page on, since that's where
+// nearly all of them leave. Read once at load — the UTM params are gone
+// from the URL after the first in-app navigation.
+const FROM_AD = new URLSearchParams(window.location.search).has('utm_source')
 
 function RouteTracker() {
   const location = useLocation()
   useEffect(() => {
     analytics.capture('$pageview', { path: location.pathname })
-    if (REPLAY_PATHS.some(p => location.pathname.startsWith(p))) {
+    if (FROM_AD || REPLAY_PATHS.some(p => location.pathname.startsWith(p))) {
       analytics.startSessionRecording()
     }
   }, [location.pathname])

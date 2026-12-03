@@ -27,9 +27,13 @@ export function init() {
     // autocapture pageview (which fires once, on script load) would miss
     // every navigation after the first.
     capture_pageview: false,
-    // Session replay is opt-in per authenticated session (started/stopped
-    // around login/logout in AuthContext), not left running on the public
-    // marketing pages — see contexts/AuthContext.jsx.
+    // Defaults to "if_capture_pageview", which the line above turns off —
+    // without it there's no time-on-page or scroll depth for visitors who
+    // leave after one page. Manual $pageview captures still feed it.
+    capture_pageleave: true,
+    // Session replay is started explicitly, never on by default: after
+    // login (contexts/AuthContext.jsx), on entering the planner funnel, and
+    // for visitors arriving from a tagged ad link (RouteTracker in main.jsx).
     disable_session_recording: true,
     session_recording: {
       maskAllInputs: true,
