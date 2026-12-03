@@ -37,7 +37,7 @@ export default function Landing() {
               <span className="font-mono text-xs text-muted uppercase tracking-widest">Honda Civic Si</span>
             </div>
 
-            <h1 className="font-display font-black text-7xl md:text-8xl leading-[1.0] tracking-tight mb-5">
+            <h1 className="font-display font-black text-5xl md:text-8xl leading-[1.0] tracking-tight mb-5">
               Know what to<br />
               <span className="text-accent">mod next.</span>
             </h1>
