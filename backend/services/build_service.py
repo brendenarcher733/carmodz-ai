@@ -22,16 +22,16 @@ def create_build(db: Session, data: BuildCreate, user: User) -> Build:
     round-trip. The router enqueues the async job (workers/recommendation_worker.py)
     right after this returns and stores the resulting job_id on the build.
 
-    Vehicle catalog check runs here, before the row is written: a
-    known-invalid year/make/model (e.g. a model year outside its verified
-    production range) is rejected outright, matching the anonymous preview
-    path (routers/plans.py). An unknown vehicle is NOT rejected — it's
-    created with vehicle_verified=False, see models/build.py."""
+    Vehicle catalog check runs here, before the row is written. Nothing is
+    rejected: an unknown vehicle, or a known model in a year outside its
+    verified ranges, is created with vehicle_verified=False (see
+    models/build.py). The catalog's ranges mark where we have verified data,
+    not every year a car was built — e.g. Civic Si is verified for 2022+ only,
+    and rejecting a 2017 Si sent real owners to an error after the whole
+    planner. Same rule as the anonymous preview path (routers/plans.py)."""
     enforce_build_limit(db, user)
 
     check = check_vehicle(db, data.make, data.model, data.year)
-    if check.status is VehicleCheckStatus.INVALID_YEAR:
-        raise HTTPException(status_code=422, detail=f"{data.make} {data.model}: {check.message}")
 
     build = Build(
         user_id=user.id,

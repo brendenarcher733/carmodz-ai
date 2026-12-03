@@ -81,14 +81,15 @@ def test_preview_marks_verified_vehicle_as_verified(client, db):
     assert resp.json()["vehicle_verified"] is True
 
 
-def test_preview_rejects_known_invalid_year(client, db):
+def test_preview_unverified_year_gets_unverified_plan(client, db):
     _seed_make_model(db, "Dodge", "Viper", start=1992, end=2017)
     payload = {**PAYLOAD, "make": "Dodge", "model": "Viper", "year": 2026}
     resp = client.post("/api/plans/preview", json=payload)
-    assert resp.status_code == 422
+    assert resp.status_code == 200
+    assert resp.json()["vehicle_verified"] is False
 
 
-def test_preview_known_invalid_year_saves_nothing(client, db):
+def test_preview_unverified_year_saves_nothing(client, db):
     _seed_make_model(db, "Dodge", "Viper", start=1992, end=2017)
     payload = {**PAYLOAD, "make": "Dodge", "model": "Viper", "year": 2026}
     client.post("/api/plans/preview", json=payload)

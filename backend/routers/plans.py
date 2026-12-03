@@ -3,7 +3,7 @@
 # lives in the caller's browser. Rate-limited per IP because every call can
 # hit the paid AI provider.
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from core import analytics
@@ -28,14 +28,11 @@ email_plan_rate_limit = RateLimiter(times=5, seconds=600, scope="email_plan")
 
 @router.post("/preview", response_model=ModPlan, dependencies=[Depends(preview_rate_limit)])
 async def preview_plan(data: BuildCreate, db: Session = Depends(get_db)):
-    """Preserves the frictionless anonymous-preview experience: an unknown
-    vehicle still gets a plan (marked unverified in the response), only a
-    *known-invalid* year/make/model combination is rejected. See
-    services/vehicle_service.check_vehicle — the same check authenticated
-    build creation runs."""
+    """Preserves the frictionless anonymous-preview experience: any vehicle
+    outside verified catalog data — unknown, or a known model in an
+    unverified year — still gets a plan, marked unverified in the response.
+    See services/build_service.create_build for why years aren't rejected."""
     check = check_vehicle(db, data.make, data.model, data.year)
-    if check.status is VehicleCheckStatus.INVALID_YEAR:
-        raise HTTPException(status_code=422, detail=f"{data.make} {data.model}: {check.message}")
 
     plan = await generate_preview_plan(data, vehicle_verified=check.status is VehicleCheckStatus.VERIFIED)
     analytics.capture("plan_preview_generated")

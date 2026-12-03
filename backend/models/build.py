@@ -64,7 +64,8 @@ class Build(Base):
 
 class BuildCreate(BaseModel):
     title:      str        = Field(..., min_length=1, max_length=200)
-    year:       int        = Field(..., ge=1950, le=2026)
+    # Next model year goes on sale during the current calendar year.
+    year:       int        = Field(..., ge=1950, le=datetime.now().year + 1)
     make:       str        = Field(..., min_length=1, max_length=100)
     model:      str        = Field(..., min_length=1, max_length=100)
     budget:     float      = Field(..., gt=0, le=10_000_000)

@@ -9,8 +9,6 @@
 # uses — since the endpoint also enqueues an arq job against a live Redis
 # connection, which isn't what this file is testing.
 
-import pytest
-from fastapi import HTTPException
 
 from conftest import make_user
 from models.build import BuildCreate
@@ -67,15 +65,17 @@ def test_verified_vehicle_is_accepted_and_marked_verified(db):
     assert build.vehicle_verified is True
 
 
-def test_invalid_year_is_rejected_with_422(db):
+def test_unverified_year_is_allowed_and_marked_unverified(db):
+    # Known model, year outside its verified ranges — e.g. a 2017 Civic Si
+    # when only 2022+ is verified. Gets a build, just not vouched for.
     user = make_user(db, email="invalid-year@example.com")
     make = _make(db, name="Dodge")
     _model(db, make, name="Viper", start=1992, end=2017)
 
-    with pytest.raises(HTTPException) as exc_info:
-        create_build(db, _build_data(make="Dodge", model="Viper", year=2026), user)
+    build = create_build(db, _build_data(make="Dodge", model="Viper", year=2026), user)
 
-    assert exc_info.value.status_code == 422
+    assert build.vehicle_verified is False
+    assert build.status == "pending"
 
 
 def test_unverified_vehicle_is_allowed_and_marked_unverified(db):
@@ -85,21 +85,6 @@ def test_unverified_vehicle_is_allowed_and_marked_unverified(db):
 
     assert build.vehicle_verified is False
     assert build.status == "pending"  # build creation still succeeded
-
-
-def test_invalid_year_does_not_create_a_build_row(db):
-    from models.build import Build
-
-    user = make_user(db, email="no-row@example.com")
-    make = _make(db, name="Dodge")
-    _model(db, make, name="Viper", start=1992, end=2017)
-
-    before = db.query(Build).count()
-    with pytest.raises(HTTPException):
-        create_build(db, _build_data(make="Dodge", model="Viper", year=2026), user)
-    after = db.query(Build).count()
-
-    assert after == before
 
 
 # ── AI prompt must not imply exact fitment for an unverified vehicle ────────

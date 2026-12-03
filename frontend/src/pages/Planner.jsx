@@ -290,12 +290,6 @@ function VehicleSelector({ form, set, unlisted, setUnlisted }) {
   const yearChoices = validYears ? validYears.slice(0, 7) : QUICK_YEARS
   const isYearValid = (y) => !validYears || validYears.includes(Number(y))
 
-  const yearInputBounds = useMemo(() => {
-    if (!selectedModel) return { min: 1950, max: CURRENT_YEAR + 1 }
-    const starts = selectedModel.production_ranges.map(r => r.production_year_start)
-    const ends = selectedModel.production_ranges.map(r => r.production_year_end ?? CURRENT_YEAR + 1)
-    return { min: Math.min(...starts), max: Math.max(...ends) }
-  }, [selectedModel])
 
   const selectMake = (name) => {
     set('make', name)
@@ -483,8 +477,8 @@ function VehicleSelector({ form, set, unlisted, setUnlisted }) {
                 type="number"
                 inputMode="numeric"
                 placeholder="e.g. 2018"
-                min={yearInputBounds.min}
-                max={yearInputBounds.max}
+                min={1950}
+                max={CURRENT_YEAR + 1}
                 value={form.year}
                 onChange={e => set('year', e.target.value)}
                 autoFocus
@@ -494,19 +488,18 @@ function VehicleSelector({ form, set, unlisted, setUnlisted }) {
               </button>
             </div>
           )}
-          {/* min/max on the input above only keeps the spinner arrows in a
-              sane range — it does NOT mean every year in between is valid
-              (a gapped model like the Viper has real non-production years
-              inside that span), so a typed year is checked against the
-              actual discrete valid-years set here instead. */}
+          {/* A year outside the verified ranges isn't rejected — the backend
+              still plans it as unverified — so this is a heads-up, not an
+              error. Ranges mark where we have verified data, which can be
+              narrower than every year the car was built (e.g. Civic Si). */}
           {selectedModel && form.year && !isYearValid(form.year) && (
             <p className="font-mono text-xs text-amber-400 mt-2">
-              {selectedModel.name} wasn't produced in {form.year} — see verified years below.
+              We don't have verified data for a {form.year} {selectedModel.name} yet — you'll still get a plan, using general platform knowledge.
             </p>
           )}
           {selectedModel && (
             <p className="font-mono text-xs text-muted mt-2">
-              Verified production years: {selectedModel.production_ranges
+              Verified data for: {selectedModel.production_ranges
                 .map(r => `${r.production_year_start}–${r.production_year_end ?? 'present'}`)
                 .join(', ')}
             </p>
