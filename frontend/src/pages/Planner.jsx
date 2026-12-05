@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { buildsApi, plansApi, vehiclesApi } from '../services/api'
 import { useAuth } from '../contexts/AuthContext'
 import * as analytics from '../services/analytics'
@@ -546,7 +546,11 @@ function VehicleSelector({ form, set, unlisted, setUnlisted }) {
 export default function Planner() {
   const { user } = useAuth()
   const navigate = useNavigate()
-  const [step,    setStep]    = useState(0)
+  // A vehicle picked on the landing page skips step 0 entirely — that pick
+  // already was the platform step. Read once; Back still reaches step 0.
+  const { state: navState } = useLocation()
+  const [prefill] = useState(() => navState?.vehicle || null)
+  const [step,    setStep]    = useState(prefill ? 1 : 0)
   const [loading, setLoading] = useState(false)
   const [error,   setError]   = useState(null)
   const [showUpgradePrompt, setShowUpgradePrompt] = useState(false)
@@ -555,7 +559,7 @@ export default function Planner() {
   // while this is on (see UnlistedVehicleForm).
   const [unlisted, setUnlisted] = useState(false)
   const [form,    setForm]    = useState({
-    title: '', year: '', make: '', model: '', waitlist_email: '',
+    title: '', year: prefill?.year || '', make: prefill?.make || '', model: prefill?.model || '', waitlist_email: '',
     budget: '', goal: '', experience: 'intermediate',
     categories: [], is_daily: true, notes: '',
   })
@@ -580,7 +584,11 @@ export default function Planner() {
   // separate rather than inferring "started" from step_index===0 so a
   // PostHog funnel can use this as its own unambiguous first step.
   useEffect(() => {
-    analytics.capture('planner_started')
+    analytics.capture('planner_started', { from_landing_picker: Boolean(prefill) })
+    // Keeps vehicle_submitted a complete funnel step when step 0 is skipped.
+    if (prefill) {
+      analytics.capture('vehicle_submitted', { ...prefill, unlisted: false, from_landing_picker: true })
+    }
   }, [])
 
   // The make/model grid on step 0 is tall enough that picking a platform
@@ -723,13 +731,32 @@ export default function Planner() {
 
             <div className="mb-8">
               <label className="field-label">Total Budget (USD)</label>
+              {/* One-tap picks — 2 of 5 drop-offs post-fix quit on this
+                  step, and a bare number field means a keyboard on mobile. */}
+              <div className="flex flex-wrap gap-2 mb-3">
+                {[1000, 2500, 5000, 10000].map(b => (
+                  <button
+                    key={b}
+                    type="button"
+                    onClick={() => set('budget', String(b))}
+                    className={clsx(
+                      'focus-ring px-4 py-2.5 rounded-xl border text-sm font-mono font-semibold transition-all duration-200',
+                      form.budget === String(b)
+                        ? 'bg-accent/10 border-accent/40 text-accent'
+                        : 'bg-surface border-white/[0.07] text-body hover:border-white/[0.14] hover:text-white',
+                    )}
+                  >
+                    ${b.toLocaleString()}
+                  </button>
+                ))}
+              </div>
               <div className="relative max-w-xs">
                 <span className="absolute left-4 top-1/2 -translate-y-1/2 text-muted font-mono text-sm">$</span>
                 <input
                   className="field-input pl-8"
                   type="number"
                   inputMode="numeric"
-                  placeholder="5,000"
+                  placeholder="Or type an amount"
                   min="1"
                   value={form.budget}
                   onChange={e => set('budget', e.target.value)}

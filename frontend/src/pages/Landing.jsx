@@ -1,5 +1,11 @@
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { BorderBeam } from '../components/magicui/BorderBeam'
+import * as analytics from '../services/analytics'
+
+// Newest first. 2021 is skipped — there was no 2021 Civic Si (10th gen
+// ended 2020, 11th gen started 2022). Years without verified catalog data
+// still get a plan, marked unverified by the backend.
+const SI_YEARS = [2026, 2025, 2024, 2023, 2022, 2020, 2019, 2018, 2017]
 
 const STEPS = [
   {
@@ -20,6 +26,13 @@ const STEPS = [
 ]
 
 export default function Landing() {
+  const navigate = useNavigate()
+
+  const pickYear = (year) => {
+    analytics.capture('landing_year_picked', { year })
+    navigate('/planner', { state: { vehicle: { year: String(year), make: 'Honda', model: 'Civic Si' } } })
+  }
+
   return (
     <div className="min-h-screen bg-obsidian text-white">
 
@@ -46,19 +59,38 @@ export default function Landing() {
               Build a plan around your car, budget, and goals.
             </p>
 
-            <div className="flex items-center gap-5">
-              <Link
-                to="/planner"
-                className="inline-flex items-center gap-2 px-7 py-4 bg-accent hover:bg-accent/90 text-black font-display font-bold rounded-xl transition-all duration-200 text-base"
-              >
-                Plan my build
-                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" />
-                </svg>
-              </Link>
-              <Link to="/example-build" className="text-muted hover:text-white text-sm transition-colors">
-                See an example ↗
-              </Link>
+            {/* Year picker — the first tap starts the plan. Ad traffic was
+                leaving in ~1.4s without scrolling or tapping "Plan my build",
+                so the planner's first step lives here instead of behind a
+                button; a pick skips straight to Budget & Goal. */}
+            <div className="max-w-xl bg-surface/80 border border-white/[0.08] rounded-2xl p-5">
+              <p className="font-display font-bold text-white text-base mb-3">
+                What year is your Civic Si?
+              </p>
+              <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+                {SI_YEARS.map(y => (
+                  <button
+                    key={y}
+                    type="button"
+                    onClick={() => pickYear(y)}
+                    className="focus-ring py-3 rounded-xl border border-white/[0.1] bg-white/[0.03] font-mono font-semibold text-white hover:border-accent/50 hover:bg-accent/10 active:bg-accent/20 transition-all duration-150"
+                  >
+                    {y}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center justify-between mt-4">
+                <Link
+                  to="/planner"
+                  onClick={() => analytics.capture('landing_other_car_clicked')}
+                  className="text-sm text-body hover:text-white transition-colors"
+                >
+                  Older year or different car →
+                </Link>
+                <Link to="/example-build" className="text-muted hover:text-white text-sm transition-colors">
+                  See an example ↗
+                </Link>
+              </div>
             </div>
           </div>
 

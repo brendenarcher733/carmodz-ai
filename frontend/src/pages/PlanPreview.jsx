@@ -37,8 +37,10 @@ function EmailPlanPrompt({ plan }) {
 
   return (
     <Card padding="lg" className="mb-10">
-      <p className="font-display font-semibold text-white text-sm mb-1">Email me this plan</p>
-      <p className="text-muted text-xs mb-4">We'll send a copy to your inbox — no account needed.</p>
+      <p className="font-display font-semibold text-white text-sm mb-1">Keep this plan</p>
+      <p className="text-muted text-xs mb-4">
+        This page disappears when you close it. We'll email you the full parts list and costs — no account needed.
+      </p>
       <form onSubmit={handleSubmit} className="flex flex-wrap gap-3">
         <input
           type="email"
@@ -60,6 +62,8 @@ function EmailPlanPrompt({ plan }) {
     </Card>
   )
 }
+
+const EMAIL_PROMPT_AFTER = 3
 
 export default function PlanPreview() {
   const { state } = useLocation()
@@ -204,13 +208,29 @@ export default function PlanPreview() {
           <p className="text-body text-sm mb-6">{plan.budget_warning}</p>
         )}
 
+        {/* The email prompt sits after the first few mods rather than at the
+            very bottom — no plan viewer had reached it yet, and mobile ad
+            traffic rarely scrolls to the end of a page. */}
         <div className="space-y-4 mb-10">
-          {plan.mods.map((mod, i) => (
+          {plan.mods.slice(0, EMAIL_PROMPT_AFTER).map((mod, i) => (
             <ModCard key={`${mod.name}-${i}`} mod={mod} index={i} vehicle={vehicle} />
           ))}
         </div>
 
         <EmailPlanPrompt plan={plan} />
+
+        {plan.mods.length > EMAIL_PROMPT_AFTER && (
+          <div className="space-y-4 mb-10">
+            {plan.mods.slice(EMAIL_PROMPT_AFTER).map((mod, i) => (
+              <ModCard
+                key={`${mod.name}-${i + EMAIL_PROMPT_AFTER}`}
+                mod={mod}
+                index={i + EMAIL_PROMPT_AFTER}
+                vehicle={vehicle}
+              />
+            ))}
+          </div>
+        )}
 
         <Card padding="lg" className="text-center">
           <p className="text-body text-sm mb-5">
