@@ -115,6 +115,8 @@ export const buildsApi = {
   // the old one existed specifically to survive the blocking Claude call
   // this endpoint used to make inline.
   create:          (data) => api.post('/api/builds/', data),
+  // Saves an anonymous preview plan the visitor already saw — no regeneration.
+  fromPreview:     (build, plan) => api.post('/api/builds/from-preview', { build, plan }),
   list:            ()     => api.get('/api/builds/'),
   get:             (id)   => api.get(`/api/builds/${id}`),
   getStatus:       (id)   => api.get(`/api/builds/${id}/status`),

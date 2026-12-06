@@ -657,7 +657,9 @@ export default function Planner() {
           year: payload.year, make: payload.make, model: payload.model,
           budget: payload.budget, goal: payload.goal, path: 'preview',
         })
-        navigate('/plan/preview', { state: { plan, vehicle: { year: payload.year, make: payload.make, model: payload.model } } })
+        // buildInput lets the plan page's account gate save this exact plan
+        // into the new account's garage (POST /api/builds/from-preview).
+        navigate('/plan/preview', { state: { plan, buildInput: payload, vehicle: { year: payload.year, make: payload.make, model: payload.model } } })
         localStorage.setItem('cm_preview_used', 'true')
         return
       }

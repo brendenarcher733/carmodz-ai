@@ -2,11 +2,12 @@
 # Business logic for build CRUD operations
 
 import logging
+from datetime import datetime
 
 from sqlalchemy.orm import Session
 from models.build import Build, BuildCreate
 from models.user import User
-from models.recommendation import Recommendation, EvaluatedModRecommendation
+from models.recommendation import Recommendation, EvaluatedModRecommendation, ModPlan
 from services.ai_service import _SHORT_TEXT_FIELD_LIMITS, _clean_short_text, _MAX_SEARCH_TERMS, _MAX_SEARCH_TERM_LEN
 from services.mock_ai import build_mod_plan
 from services.billing_service import enforce_build_limit
@@ -49,6 +50,50 @@ def create_build(db: Session, data: BuildCreate, user: User) -> Build:
         vehicle_verified=check.status is VehicleCheckStatus.VERIFIED,
     )
     db.add(build)
+    db.commit()
+    db.refresh(build)
+    return build
+
+
+def persist_recommendations(db: Session, build: Build, mods: list[EvaluatedModRecommendation]) -> None:
+    """Shared by the async worker (freshly generated mods) and
+    save_preview_build (mods from an anonymous preview the visitor already saw)."""
+    for mod in mods:
+        db.add(Recommendation(
+            build_id=build.id,
+            name=mod.name,
+            category=mod.category,
+            price_min=mod.price_min,
+            price_max=mod.price_max,
+            difficulty=mod.difficulty,
+            stage=mod.stage,
+            priority=mod.priority,
+            why=mod.why,
+            impact=mod.impact,
+            compatibility_note=mod.compatibility_note,
+            tradeoff=mod.tradeoff,
+            suggested_search_terms=mod.suggested_search_terms,
+            # getattr, not mod.fitment_status — a plain (pre-Phase-2)
+            # ModRecommendation has no fitment fields at all; this function
+            # accepts either and falls back to the same honest "unknown"
+            # default the DB column itself backfills to.
+            fitment_status=getattr(mod, "fitment_status", "unknown"),
+            fitment_reason=getattr(mod, "fitment_reason", None),
+            fitment_source=getattr(mod, "fitment_source", None),
+        ))
+
+
+def save_preview_build(db: Session, data: BuildCreate, plan: ModPlan, user: User) -> Build:
+    """Saves a plan the visitor already generated (and saw) anonymously via
+    POST /api/plans/preview into their new garage — no second AI call, and
+    the saved plan is exactly the one shown. Goes through create_build, so
+    the free-tier build limit and catalog check apply exactly as for a
+    normal build; the row is then marked ready instead of enqueued."""
+    build = create_build(db, data, user)
+    persist_recommendations(db, build, plan.mods)
+    build.status = "ready"
+    build.used_mock_fallback = plan.used_mock_fallback
+    build.status_updated_at = datetime.utcnow()
     db.commit()
     db.refresh(build)
     return build

@@ -52,6 +52,7 @@ from models.build import Build
 from models.recommendation import EvaluatedModRecommendation, Recommendation
 from services.ai_service import generate_build_recommendations
 from services.mock_ai import generate_recommendations as mock_recommendations
+from services.build_service import persist_recommendations as _persist_recommendations
 
 logger = logging.getLogger(__name__)
 
@@ -96,32 +97,6 @@ def _recommendation_cache_key(build: Build) -> str:
     }
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
     return f"recgen:cache:{digest}"
-
-
-def _persist_recommendations(db, build: Build, mods: list[EvaluatedModRecommendation]) -> None:
-    for mod in mods:
-        db.add(Recommendation(
-            build_id=build.id,
-            name=mod.name,
-            category=mod.category,
-            price_min=mod.price_min,
-            price_max=mod.price_max,
-            difficulty=mod.difficulty,
-            stage=mod.stage,
-            priority=mod.priority,
-            why=mod.why,
-            impact=mod.impact,
-            compatibility_note=mod.compatibility_note,
-            tradeoff=mod.tradeoff,
-            suggested_search_terms=mod.suggested_search_terms,
-            # getattr, not mod.fitment_status — a plain (pre-Phase-2)
-            # ModRecommendation has no fitment fields at all; this function
-            # accepts either and falls back to the same honest "unknown"
-            # default the DB column itself backfills to.
-            fitment_status=getattr(mod, "fitment_status", "unknown"),
-            fitment_reason=getattr(mod, "fitment_reason", None),
-            fitment_source=getattr(mod, "fitment_source", None),
-        ))
 
 
 async def generate_recommendations_task(ctx: dict, build_id: int) -> dict:

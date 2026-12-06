@@ -1,19 +1,21 @@
 import { useEffect, useState } from 'react'
-import { Link, Navigate, useLocation } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
+import { useAuth } from '../contexts/AuthContext'
+import UpgradePromptModal from '../components/UpgradePromptModal'
 import { Card } from '../components/ui/Card'
 import { Button } from '../components/ui/Button'
 import { ModCard } from '../components/ui/ModCard'
 import * as analytics from '../services/analytics'
 import { saveLocalPlan, getLocalPlan } from '../lib/savedPlan'
-import { plansApi } from '../services/api'
+import { buildsApi, plansApi } from '../services/api'
 
 /* ─── "Email me this plan" — a lightweight lead capture, not an account.
    Sits as its own inline card directly under the plan output (the mods
    list), separate from the Save/Share/Build-another card below it — this
    is specifically "send me a copy," not "what do I do with this page." */
-function EmailPlanPrompt({ plan, alreadySent = false }) {
+function EmailPlanPrompt({ plan }) {
   const [email, setEmail]   = useState('')
-  const [status, setStatus] = useState(alreadySent ? 'sent' : 'idle')   // 'idle' | 'sending' | 'sent' | 'error'
+  const [status, setStatus] = useState('idle')   // 'idle' | 'sending' | 'sent' | 'error'
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -63,35 +65,78 @@ function EmailPlanPrompt({ plan, alreadySent = false }) {
   )
 }
 
-/* ─── Email gate — sits between generation finishing and the plan showing.
-   Reuses POST /api/plans/email, which stores the email with a full plan
-   snapshot (plan_email_captures — previews never get a builds row, so
-   that capture's id is the plan's only id) and sends the copy. The plan is
-   never held hostage: skip, or a failed request, still reveals it. */
-function PlanEmailGate({ plan, onDone }) {
-  const [email, setEmail]   = useState('')
-  const [status, setStatus] = useState('idle')   // 'idle' | 'sending'
+/* ─── Account gate — sits between generation finishing and the plan
+   showing. No skip: creating a free account (or signing in) is how the plan
+   is kept. On success the exact plan already generated is saved to the new
+   garage via POST /api/builds/from-preview (no second AI call) and the
+   visitor lands on /builds/:id with the stage tracker. A free account that
+   already has its one build gets a 403 there — the same upgrade prompt as
+   any second build. */
+function PlanAccountGate({ plan, buildInput }) {
+  const navigate = useNavigate()
+  const { user, signup, login } = useAuth()
+  const [mode, setMode]         = useState('signup')   // 'signup' | 'login'
+  const [email, setEmail]       = useState('')
+  const [password, setPassword] = useState('')
+  const [busy, setBusy]         = useState(false)
+  const [error, setError]       = useState(null)
+  const [showUpgrade, setShowUpgrade] = useState(false)
+
+  useEffect(() => { analytics.capture('account_gate_shown', { goal: plan.goal }) }, [plan])
+
+  const switchMode = (next) => { setMode(next); setError(null) }
 
   const handleSubmit = async (e) => {
     e.preventDefault()
-    setStatus('sending')
+    setBusy(true); setError(null)
+
+    // Already signed in (e.g. a retry after a failed save) skips straight
+    // to saving.
+    if (!user) {
+      try {
+        if (mode === 'signup') {
+          await signup(email.split('@')[0] || 'Driver', email, password)
+          analytics.capture('account_gate_signed_up', { goal: plan.goal })
+        } else {
+          await login(email, password)
+          analytics.capture('account_gate_signed_in', { goal: plan.goal })
+        }
+      } catch (err) {
+        if (mode === 'signup' && err.status === 409) {
+          setMode('login')
+          setError('You already have an account — sign in to save this plan.')
+        } else {
+          setError(err.message || 'Something went wrong — try again.')
+        }
+        analytics.capture('account_gate_auth_failed', { mode, status: err.status })
+        setBusy(false)
+        return
+      }
+    }
+
     try {
-      const { id } = await plansApi.email(email, plan)
-      analytics.capture('plan_email_captured', { build_id: id, goal: plan.goal })
-      onDone(true)
+      const build = await buildsApi.fromPreview(buildInput, plan)
+      analytics.capture('plan_saved_to_garage', { build_id: build.id, goal: plan.goal })
+      navigate(`/builds/${build.id}`, { replace: true })
     } catch (err) {
-      analytics.capture('plan_email_capture_failed', { goal: plan.goal, status: err?.status })
-      onDone(false)
+      analytics.capture('plan_save_failed', { status: err.status })
+      if (err.status === 403) {
+        analytics.capture('plan_limit_hit')
+        setShowUpgrade(true)
+      } else {
+        setError("You're signed in, but we couldn't save the plan — tap Save my plan to retry.")
+      }
+      setBusy(false)
     }
   }
 
-  const skip = () => {
-    analytics.capture('plan_email_skipped', { goal: plan.goal })
-    onDone(false)
-  }
+  const isSignup = mode === 'signup' && !user
 
   return (
     <div className="fixed inset-0 z-[60] bg-obsidian flex items-center justify-center px-6 overflow-y-auto">
+      {showUpgrade && (
+        <UpgradePromptModal onClose={() => navigate('/builds', { replace: true })} />
+      )}
       <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[600px] h-[400px] bg-accent/[0.08] rounded-full blur-[120px] pointer-events-none" />
       <div className="relative w-full max-w-md py-10 animate-fade-in">
         <p className="eyebrow mb-3">
@@ -101,38 +146,68 @@ function PlanEmailGate({ plan, onDone }) {
           Your plan is ready.
         </h1>
         <p className="text-body text-base leading-relaxed mb-8">
-          Enter your email and we'll show it here and send you a copy so you don't lose it.
+          {user
+            ? 'Save it to your garage to see it.'
+            : isSignup
+              ? 'Create a free account to save it to your garage.'
+              : 'Sign in to save it to your garage.'}
         </p>
 
-        <form onSubmit={handleSubmit}>
-          {/* 16px+ font (text-lg) keeps iOS Safari from zooming on focus. */}
-          <input
-            type="email"
-            inputMode="email"
-            required
-            autoComplete="email"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            placeholder="you@example.com"
-            value={email}
-            onChange={e => setEmail(e.target.value)}
-            aria-label="Email address"
-            className="field-input w-full !text-lg !py-4 !px-4 mb-3"
-          />
-          <Button type="submit" variant="primary" size="xl" loading={status === 'sending'} className="w-full">
-            Show my plan
+        <form onSubmit={handleSubmit} className="space-y-3">
+          {/* 16px+ font (text-lg) on both inputs keeps iOS Safari from
+              zooming on focus. */}
+          {!user && (
+            <>
+              <input
+                type="email"
+                inputMode="email"
+                required
+                autoComplete="email"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                placeholder="you@example.com"
+                value={email}
+                onChange={e => setEmail(e.target.value)}
+                aria-label="Email address"
+                className="field-input w-full !text-lg !py-4 !px-4"
+              />
+              <input
+                type="password"
+                required
+                minLength={isSignup ? 8 : undefined}
+                autoComplete={isSignup ? 'new-password' : 'current-password'}
+                placeholder={isSignup ? 'Password (8+ characters)' : 'Password'}
+                value={password}
+                onChange={e => setPassword(e.target.value)}
+                aria-label="Password"
+                className="field-input w-full !text-lg !py-4 !px-4"
+              />
+            </>
+          )}
+          {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
+          <Button type="submit" variant="primary" size="xl" loading={busy} className="w-full">
+            Save my plan
           </Button>
         </form>
 
-        <button
-          type="button"
-          onClick={skip}
-          disabled={status === 'sending'}
-          className="focus-ring rounded-md mt-6 mx-auto block text-muted text-sm hover:text-body transition-colors py-2 px-3"
-        >
-          Skip for now →
-        </button>
+        {!user && (
+          <p className="mt-6 text-center text-sm text-muted">
+            {isSignup ? (
+              <>Already have an account?{' '}
+                <button type="button" onClick={() => switchMode('login')} className="focus-ring rounded-md text-white underline underline-offset-2 py-2">
+                  Sign in
+                </button>
+              </>
+            ) : (
+              <>New here?{' '}
+                <button type="button" onClick={() => switchMode('signup')} className="focus-ring rounded-md text-white underline underline-offset-2 py-2">
+                  Create a free account
+                </button>
+              </>
+            )}
+          </p>
+        )}
       </div>
     </div>
   )
@@ -153,8 +228,9 @@ export default function PlanPreview() {
   const vehicle = state?.vehicle || recovered?.vehicle
 
   // Gate only a freshly generated plan — a recovered (saved) one was
-  // already seen. 'gate' | 'emailed' | 'open'.
-  const [gate, setGate]             = useState(() => (state?.plan ? 'gate' : 'open'))
+  // already seen. No skip, so the gate only ever ends in a redirect to
+  // /builds/:id; buildInput (Planner.jsx) is what that save needs.
+  const gated = Boolean(state?.plan && state?.buildInput)
   const [saved, setSaved]           = useState(() => Boolean(recovered))
   const [shareState, setShareState] = useState('idle')   // 'idle' | 'copied' | 'error'
 
@@ -163,20 +239,13 @@ export default function PlanPreview() {
   // lazy-initialized `recovered`, never recreated) — this only re-fires if
   // the actual plan changes, not on every render, so a save/share click
   // afterward can't cause a duplicate view event.
-  // Fires once the plan is actually visible — after the email gate.
-  const revealed = gate !== 'gate'
-  useEffect(() => { if (plan && revealed) analytics.capture('plan_viewed') }, [plan, revealed])
+  // Only fires when the plan itself is shown here (never behind the gate —
+  // a gated plan is viewed on /builds/:id instead).
+  useEffect(() => { if (plan && !gated) analytics.capture('plan_viewed') }, [plan, gated])
 
   if (!plan) return <Navigate to="/planner" replace />
 
-  if (gate === 'gate') {
-    return (
-      <PlanEmailGate
-        plan={plan}
-        onDone={(emailed) => { setGate(emailed ? 'emailed' : 'open'); window.scrollTo(0, 0) }}
-      />
-    )
-  }
+  if (gated) return <PlanAccountGate plan={plan} buildInput={state.buildInput} />
 
   const handleSave = () => {
     const success = saveLocalPlan(plan, vehicle)
@@ -306,7 +375,7 @@ export default function PlanPreview() {
           ))}
         </div>
 
-        <EmailPlanPrompt plan={plan} alreadySent={gate === 'emailed'} />
+        <EmailPlanPrompt plan={plan} />
 
         {plan.mods.length > EMAIL_PROMPT_AFTER && (
           <div className="space-y-4 mb-10">

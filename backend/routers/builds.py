@@ -16,7 +16,7 @@ from routers.auth import get_current_user
 from services.ai_service import generate_stage_transition_message
 from services.build_service import (
     create_build, get_build, get_all_builds, delete_build, get_build_plan,
-    toggle_favourite, get_garage_stats, retry_build_generation,
+    toggle_favourite, get_garage_stats, retry_build_generation, save_preview_build,
 )
 
 logger = logging.getLogger(__name__)
@@ -79,6 +79,36 @@ async def create_new_build(
         "categories": data.categories, "is_daily": data.is_daily,
     })
     await _enqueue_generation_job(request, db, build, plan=current_user.plan)
+    return build
+
+
+class SavePreviewRequest(BaseModel):
+    build: BuildCreate
+    plan:  ModPlan
+
+
+# A real generated plan is ~5-12 mods; this only bounds a hand-crafted body.
+MAX_SAVED_PREVIEW_MODS = 30
+
+
+@router.post("/from-preview", response_model=BuildResponse, status_code=201)
+def save_build_from_preview(
+    data: SavePreviewRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Saves an anonymous preview plan into the caller's garage right after
+    they sign up or sign in on the plan's account gate (pages/PlanPreview.jsx).
+    The plan comes from the client because a preview is never stored
+    server-side — a caller can only put content in their own garage, and the
+    free-tier build limit still applies via create_build."""
+    if len(data.plan.mods) > MAX_SAVED_PREVIEW_MODS:
+        raise HTTPException(status_code=422, detail="Too many mods in plan")
+    build = save_preview_build(db, data.build, data.plan, current_user)
+    analytics.capture("build_saved_from_preview", {
+        "year": data.build.year, "make": data.build.make, "model": data.build.model,
+        "budget": data.build.budget, "goal": data.build.goal, "mod_count": len(data.plan.mods),
+    }, distinct_id=current_user.id)
     return build
 
 
