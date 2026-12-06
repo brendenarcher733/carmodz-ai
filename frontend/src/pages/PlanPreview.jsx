@@ -11,9 +11,9 @@ import { plansApi } from '../services/api'
    Sits as its own inline card directly under the plan output (the mods
    list), separate from the Save/Share/Build-another card below it — this
    is specifically "send me a copy," not "what do I do with this page." */
-function EmailPlanPrompt({ plan }) {
+function EmailPlanPrompt({ plan, alreadySent = false }) {
   const [email, setEmail]   = useState('')
-  const [status, setStatus] = useState('idle')   // 'idle' | 'sending' | 'sent' | 'error'
+  const [status, setStatus] = useState(alreadySent ? 'sent' : 'idle')   // 'idle' | 'sending' | 'sent' | 'error'
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -63,6 +63,81 @@ function EmailPlanPrompt({ plan }) {
   )
 }
 
+/* ─── Email gate — sits between generation finishing and the plan showing.
+   Reuses POST /api/plans/email, which stores the email with a full plan
+   snapshot (plan_email_captures — previews never get a builds row, so
+   that capture's id is the plan's only id) and sends the copy. The plan is
+   never held hostage: skip, or a failed request, still reveals it. */
+function PlanEmailGate({ plan, onDone }) {
+  const [email, setEmail]   = useState('')
+  const [status, setStatus] = useState('idle')   // 'idle' | 'sending'
+
+  const handleSubmit = async (e) => {
+    e.preventDefault()
+    setStatus('sending')
+    try {
+      const { id } = await plansApi.email(email, plan)
+      analytics.capture('plan_email_captured', { build_id: id, goal: plan.goal })
+      onDone(true)
+    } catch (err) {
+      analytics.capture('plan_email_capture_failed', { goal: plan.goal, status: err?.status })
+      onDone(false)
+    }
+  }
+
+  const skip = () => {
+    analytics.capture('plan_email_skipped', { goal: plan.goal })
+    onDone(false)
+  }
+
+  return (
+    <div className="fixed inset-0 z-[60] bg-obsidian flex items-center justify-center px-6 overflow-y-auto">
+      <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[600px] h-[400px] bg-accent/[0.08] rounded-full blur-[120px] pointer-events-none" />
+      <div className="relative w-full max-w-md py-10 animate-fade-in">
+        <p className="eyebrow mb-3">
+          {plan.year} {plan.make} {plan.model}
+        </p>
+        <h1 className="font-display font-black text-white text-4xl tracking-tight leading-tight mb-3">
+          Your plan is ready.
+        </h1>
+        <p className="text-body text-base leading-relaxed mb-8">
+          Enter your email and we'll show it here and send you a copy so you don't lose it.
+        </p>
+
+        <form onSubmit={handleSubmit}>
+          {/* 16px+ font (text-lg) keeps iOS Safari from zooming on focus. */}
+          <input
+            type="email"
+            inputMode="email"
+            required
+            autoComplete="email"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            placeholder="you@example.com"
+            value={email}
+            onChange={e => setEmail(e.target.value)}
+            aria-label="Email address"
+            className="field-input w-full !text-lg !py-4 !px-4 mb-3"
+          />
+          <Button type="submit" variant="primary" size="xl" loading={status === 'sending'} className="w-full">
+            Show my plan
+          </Button>
+        </form>
+
+        <button
+          type="button"
+          onClick={skip}
+          disabled={status === 'sending'}
+          className="focus-ring rounded-md mt-6 mx-auto block text-muted text-sm hover:text-body transition-colors py-2 px-3"
+        >
+          Skip for now →
+        </button>
+      </div>
+    </div>
+  )
+}
+
 const EMAIL_PROMPT_AFTER = 3
 
 export default function PlanPreview() {
@@ -77,6 +152,9 @@ export default function PlanPreview() {
   const plan    = state?.plan    || recovered?.plan
   const vehicle = state?.vehicle || recovered?.vehicle
 
+  // Gate only a freshly generated plan — a recovered (saved) one was
+  // already seen. 'gate' | 'emailed' | 'open'.
+  const [gate, setGate]             = useState(() => (state?.plan ? 'gate' : 'open'))
   const [saved, setSaved]           = useState(() => Boolean(recovered))
   const [shareState, setShareState] = useState('idle')   // 'idle' | 'copied' | 'error'
 
@@ -85,9 +163,20 @@ export default function PlanPreview() {
   // lazy-initialized `recovered`, never recreated) — this only re-fires if
   // the actual plan changes, not on every render, so a save/share click
   // afterward can't cause a duplicate view event.
-  useEffect(() => { if (plan) analytics.capture('plan_viewed') }, [plan])
+  // Fires once the plan is actually visible — after the email gate.
+  const revealed = gate !== 'gate'
+  useEffect(() => { if (plan && revealed) analytics.capture('plan_viewed') }, [plan, revealed])
 
   if (!plan) return <Navigate to="/planner" replace />
+
+  if (gate === 'gate') {
+    return (
+      <PlanEmailGate
+        plan={plan}
+        onDone={(emailed) => { setGate(emailed ? 'emailed' : 'open'); window.scrollTo(0, 0) }}
+      />
+    )
+  }
 
   const handleSave = () => {
     const success = saveLocalPlan(plan, vehicle)
@@ -217,7 +306,7 @@ export default function PlanPreview() {
           ))}
         </div>
 
-        <EmailPlanPrompt plan={plan} />
+        <EmailPlanPrompt plan={plan} alreadySent={gate === 'emailed'} />
 
         {plan.mods.length > EMAIL_PROMPT_AFTER && (
           <div className="space-y-4 mb-10">
