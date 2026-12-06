@@ -51,12 +51,12 @@ export default function Landing() {
             </div>
 
             <h1 className="font-display font-black text-5xl md:text-8xl leading-[1.0] tracking-tight mb-5">
-              Know what to<br />
-              <span className="text-accent">mod next.</span>
+              What year is your<br />
+              <span className="text-accent">Civic Si?</span>
             </h1>
 
             <p className="text-body text-xl leading-relaxed mb-8 max-w-xl">
-              Build a plan around your car, budget, and goals.
+              Tap your year, get a staged build plan with specific parts, the right order, and real prices. Free.
             </p>
 
             {/* Year picker — the first tap starts the plan. Ad traffic was
@@ -65,7 +65,7 @@ export default function Landing() {
                 button; a pick skips straight to Budget & Goal. */}
             <div className="max-w-xl bg-surface/80 border border-white/[0.08] rounded-2xl p-5">
               <p className="font-display font-bold text-white text-base mb-3">
-                What year is your Civic Si?
+                Get my free plan
               </p>
               <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
                 {SI_YEARS.map(y => (
