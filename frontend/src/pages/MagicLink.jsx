@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { authApi } from '../services/api'
 import { useAuth } from '../contexts/AuthContext'
-import { clearPendingPlan } from '../lib/pendingPlan'
+import { clearPendingPlan, clearPlanLinkSent } from '../lib/pendingPlan'
 import * as analytics from '../services/analytics'
 import { AuthCard } from '../components/layout/AuthCard'
 import { Spinner } from '../components/ui/Spinner'
@@ -28,6 +28,7 @@ export default function MagicLink() {
     authApi.verifyMagicLink(token)
       .then(data => {
         adoptSession(data)
+        clearPlanLinkSent()
         if (data.build_id) {
           clearPendingPlan()
           analytics.capture('plan_saved_to_garage', { build_id: data.build_id, method: 'magic_link' })

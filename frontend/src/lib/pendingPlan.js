@@ -37,6 +37,32 @@ export function getPendingPlan() {
   }
 }
 
+// Once the magic link is sent, the plan lives in the visitor's inbox and
+// server-side — the browser copy is dropped (or it would resurface on every
+// visit, even after they'd opened the link in another browser). This keeps
+// just the address, so a return visit can say where the plan went.
+const LINK_SENT_KEY = 'cm_plan_link_sent'
+
+export function markPlanLinkSent(email) {
+  clearPendingPlan()
+  try { localStorage.setItem(LINK_SENT_KEY, JSON.stringify({ email, sentAt: Date.now() })) } catch { /* optional */ }
+}
+
+/** The address the plan link was last sent to (within MAX_AGE_MS), or null. */
+export function getPlanLinkSent() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(LINK_SENT_KEY) || 'null')
+    if (!parsed?.email || Date.now() - (parsed.sentAt || 0) > MAX_AGE_MS) return null
+    return parsed.email
+  } catch {
+    return null
+  }
+}
+
+export function clearPlanLinkSent() {
+  try { localStorage.removeItem(LINK_SENT_KEY) } catch { /* nothing to clear */ }
+}
+
 export function clearPendingPlan() {
   try {
     localStorage.removeItem(KEY)

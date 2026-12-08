@@ -7,7 +7,7 @@ import { Button } from '../components/ui/Button'
 import { ModCard } from '../components/ui/ModCard'
 import * as analytics from '../services/analytics'
 import { saveLocalPlan, getLocalPlan } from '../lib/savedPlan'
-import { clearPendingPlan, getPendingPlan } from '../lib/pendingPlan'
+import { clearPendingPlan, getPendingPlan, markPlanLinkSent } from '../lib/pendingPlan'
 import { authApi, buildsApi, plansApi } from '../services/api'
 
 /* ─── "Email me this plan" — a lightweight lead capture, not an account.
@@ -99,6 +99,7 @@ function PlanGateCard({ plan, buildInput, resumed }) {
     setStatus('sending'); setError(null)
     try {
       await authApi.requestMagicLink(email, buildInput, plan)
+      markPlanLinkSent(email)
       analytics.capture('magic_link_requested', { goal: plan.goal, resumed })
       setStatus('sent')
     } catch (err) {

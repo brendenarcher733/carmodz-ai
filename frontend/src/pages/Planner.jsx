@@ -7,7 +7,7 @@ import { Spinner } from '../components/ui/Spinner'
 import { Button } from '../components/ui/Button'
 import { Alert } from '../components/ui/Alert'
 import UpgradePromptModal from '../components/UpgradePromptModal'
-import { getPendingPlan, savePendingPlan } from '../lib/pendingPlan'
+import { getPendingPlan, getPlanLinkSent, savePendingPlan } from '../lib/pendingPlan'
 import clsx from 'clsx'
 
 /* ─── Vehicle data ───
@@ -556,6 +556,9 @@ export default function Planner() {
   // through the planner again, where the one-per-browser preview limit
   // would block them before they ever saw it. See lib/pendingPlan.js.
   const [pending] = useState(() => getPendingPlan())
+  // Their plan link went to this address and they're not signed in here —
+  // the plan is in that email, not on this device any more.
+  const [linkSentTo] = useState(() => (user ? null : getPlanLinkSent()))
   const [step,    setStep]    = useState(prefill ? 1 : 0)
   const [loading, setLoading] = useState(false)
   const [error,   setError]   = useState(null)
@@ -729,6 +732,15 @@ export default function Planner() {
             Choose your platform and goals. We'll build the rest.
           </p>
         </div>
+
+        {linkSentTo && (
+          <div role="status" className="mb-8 rounded-2xl border border-accent/30 bg-accent/[0.06] px-5 py-4">
+            <p className="font-display font-semibold text-white text-sm mb-1">Your plan is in your inbox.</p>
+            <p className="text-body text-sm">
+              We sent it to <span className="text-white break-all">{linkSentTo}</span> — tap the link in that email to open it in your garage.
+            </p>
+          </div>
+        )}
 
         <StepBar current={step} />
 
