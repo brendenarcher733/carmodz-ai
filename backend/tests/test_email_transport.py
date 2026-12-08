@@ -45,7 +45,7 @@ def test_brevo_api_provider_posts_to_brevo_with_expected_shape(monkeypatch):
 
     assert captured["url"] == "https://api.brevo.com/v3/smtp/email"
     assert captured["headers"]["api-key"] == "fake-key"
-    assert captured["json"]["sender"] == {"email": "noreply@carmods.ai"}
+    assert captured["json"]["sender"] == {"email": "noreply@carmods.ai", "name": "CarModz AI"}
     assert captured["json"]["to"] == [{"email": "driver@example.com"}]
     assert captured["json"]["subject"] == "Your plan"
     assert captured["json"]["textContent"] == "Plain text body"

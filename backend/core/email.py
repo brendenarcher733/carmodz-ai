@@ -21,6 +21,7 @@
 
 import logging
 import smtplib
+from email.utils import formataddr
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
@@ -53,7 +54,7 @@ def send_email(to: str, subject: str, text: str, html: str | None = None) -> Non
 def _send_via_smtp(to: str, subject: str, text: str, html: str | None) -> None:
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject
-    msg["From"] = settings.smtp_from_email
+    msg["From"] = formataddr((settings.email_from_name, settings.smtp_from_email))
     msg["To"] = to
     msg.attach(MIMEText(text, "plain"))
     if html:
@@ -69,7 +70,7 @@ def _send_via_smtp(to: str, subject: str, text: str, html: str | None) -> None:
 
 def _send_via_brevo_api(to: str, subject: str, text: str, html: str | None) -> None:
     payload = {
-        "sender": {"email": settings.smtp_from_email},
+        "sender": {"email": settings.smtp_from_email, "name": settings.email_from_name},
         "to": [{"email": to}],
         "subject": subject,
         "textContent": text,

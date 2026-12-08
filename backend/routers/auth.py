@@ -15,6 +15,7 @@ from core import analytics
 from core.config import settings
 from core.database import get_db
 from core.email import send_email
+from core.email_templates import action_email
 from core.security import (
     hash_password, verify_password, create_access_token, decode_access_token,
     generate_opaque_token, hash_opaque_token,
@@ -197,33 +198,29 @@ def _verify_csrf_header(request: Request, refresh_row: RefreshToken) -> None:
 
 def _send_verification_email(user: User, raw_token: str) -> None:
     link = f"{settings.frontend_url}/verify-email?token={raw_token}"
-    send_email(
-        to=user.email,
-        subject="Verify your CarMods AI email",
-        text=(
-            f"Hi {user.name},\n\n"
-            f"Confirm your email address to finish setting up your CarMods AI account:\n"
-            f"{link}\n\n"
-            f"This link expires in {EMAIL_VERIFICATION_TTL_HOURS} hours. "
-            f"If you didn't create this account, you can ignore this email."
-        ),
+    text, html = action_email(
+        preheader="Confirm your email to finish setting up CarModz AI.",
+        heading="Confirm your email",
+        paragraphs=[f"Hi {user.name}, tap below to confirm this is your email address."],
+        button_label="Confirm email",
+        url=link,
+        footnote=f"This link expires in {EMAIL_VERIFICATION_TTL_HOURS} hours. Didn't create an account? You can ignore this email.",
     )
+    send_email(to=user.email, subject="Confirm your CarModz AI email", text=text, html=html)
 
 
 def _send_reset_email(user: User, raw_token: str) -> None:
     link = f"{settings.frontend_url}/reset-password?token={raw_token}"
-    send_email(
-        to=user.email,
-        subject="Reset your CarMods AI password",
-        text=(
-            f"Hi {user.name},\n\n"
-            f"Someone requested a password reset for this account. If that was you:\n"
-            f"{link}\n\n"
-            f"This link expires in {PASSWORD_RESET_TTL_HOURS} hour(s) and can only be used once. "
-            f"If you didn't request this, you can safely ignore this email — "
-            f"your password won't change unless you click the link above and set a new one."
-        ),
+    text, html = action_email(
+        preheader="Reset your CarModz AI password.",
+        heading="Reset your password",
+        paragraphs=[f"Hi {user.name}, someone asked to reset the password for this account. If that was you, tap below."],
+        button_label="Choose a new password",
+        url=link,
+        footnote=(f"This link works once and expires in {PASSWORD_RESET_TTL_HOURS} hour(s). "
+                  "Didn't ask for this? Ignore this email — your password won't change."),
     )
+    send_email(to=user.email, subject="Reset your CarModz AI password", text=text, html=html)
 
 
 def _create_action_token(db: Session, user: User, purpose: str, ttl_hours: int) -> str:
@@ -490,22 +487,36 @@ class MagicLinkVerifyResponse(Token):
 
 def _send_magic_link_email(email: str, raw_token: str, plan: Optional[ModPlan]) -> None:
     link = f"{settings.frontend_url}/auth/magic?token={raw_token}"
+    footnote = (f"This link works once and expires in {MAGIC_LINK_TTL_HOURS} hours. "
+                "Didn't request it? You can ignore this email.")
     if plan is not None:
         vehicle = f"{plan.year} {plan.make} {plan.model}"
+        n = len(plan.mods)
+        text, html = action_email(
+            preheader=f"{n} mods, staged and priced for your {vehicle}.",
+            heading=f"Your {vehicle} plan is ready",
+            paragraphs=[
+                f"{n} mods, in the order to do them, with real price ranges — "
+                f"estimated ${plan.total_min:,.0f}–${plan.total_max:,.0f}.",
+                "Tap below to open the full plan. It's saved to your free garage, "
+                "where you can check off each mod as you go.",
+            ],
+            button_label="Open my full plan",
+            url=link,
+            footnote=footnote,
+        )
         subject = f"Your {vehicle} build plan"
-        intro = f"Your full {vehicle} build plan is ready. Tap the link to open it — it's saved to your free CarMods AI garage:"
     else:
-        subject = "Your CarMods AI sign-in link"
-        intro = "Tap the link to sign in to CarMods AI:"
-    send_email(
-        to=email,
-        subject=subject,
-        text=(
-            f"{intro}\n{link}\n\n"
-            f"This link works once and expires in {MAGIC_LINK_TTL_HOURS} hours. "
-            f"If you didn't request it, you can ignore this email."
-        ),
-    )
+        text, html = action_email(
+            preheader="Your CarModz AI sign-in link.",
+            heading="Sign in to CarModz AI",
+            paragraphs=["Tap below to sign in. No password needed."],
+            button_label="Sign in",
+            url=link,
+            footnote=footnote,
+        )
+        subject = "Your CarModz AI sign-in link"
+    send_email(to=email, subject=subject, text=text, html=html)
 
 
 @router.post("/magic-link", status_code=202, dependencies=[Depends(magic_link_rate_limit)])

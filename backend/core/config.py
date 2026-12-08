@@ -69,6 +69,8 @@ class Settings(BaseSettings):
     smtp_user:        str = Field(default="", alias="SMTP_USER")
     smtp_password:    str = Field(default="", alias="SMTP_PASSWORD")
     smtp_from_email:  str = Field(default="noreply@carmods.ai", alias="SMTP_FROM_EMAIL")
+    # Display name shown in the inbox ("CarModz AI <hello@…>").
+    email_from_name:  str = Field(default="CarModz AI", alias="EMAIL_FROM_NAME")
     smtp_use_tls:     bool = Field(default=True, alias="SMTP_USE_TLS")
     brevo_api_key:    str = Field(default="", alias="BREVO_API_KEY")
 
