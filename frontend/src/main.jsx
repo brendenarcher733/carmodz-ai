@@ -37,7 +37,11 @@ const REPLAY_PATHS = ['/planner', '/plan/preview', '/example-build']
 // Ad visitors are recorded from the landing page on, since that's where
 // nearly all of them leave. Read once at load — the UTM params are gone
 // from the URL after the first in-app navigation.
-const FROM_AD = new URLSearchParams(window.location.search).has('utm_source')
+// Meta always appends fbclid, even when an ad's UTM parameters are missing,
+// and Instagram's in-app browser often arrives with only the referrer.
+const _params = new URLSearchParams(window.location.search)
+const FROM_AD = _params.has('utm_source') || _params.has('fbclid')
+  || /(^|\.)(facebook|instagram)\.com$/.test((() => { try { return new URL(document.referrer).hostname } catch { return '' } })())
 
 function RouteTracker() {
   const location = useLocation()
