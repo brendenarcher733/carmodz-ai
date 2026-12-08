@@ -7,6 +7,7 @@ import { Button } from '../components/ui/Button'
 import { ModCard } from '../components/ui/ModCard'
 import * as analytics from '../services/analytics'
 import { saveLocalPlan, getLocalPlan } from '../lib/savedPlan'
+import { clearPendingPlan, getPendingPlan } from '../lib/pendingPlan'
 import { buildsApi, plansApi } from '../services/api'
 
 /* ─── "Email me this plan" — a lightweight lead capture, not an account.
@@ -72,7 +73,7 @@ function EmailPlanPrompt({ plan }) {
    visitor lands on /builds/:id with the stage tracker. A free account that
    already has its one build gets a 403 there — the same upgrade prompt as
    any second build. */
-function PlanAccountGate({ plan, buildInput }) {
+function PlanAccountGate({ plan, buildInput, resumed }) {
   const navigate = useNavigate()
   const { user, signup, login } = useAuth()
   const [mode, setMode]         = useState('signup')   // 'signup' | 'login'
@@ -82,7 +83,7 @@ function PlanAccountGate({ plan, buildInput }) {
   const [error, setError]       = useState(null)
   const [showUpgrade, setShowUpgrade] = useState(false)
 
-  useEffect(() => { analytics.capture('account_gate_shown', { goal: plan.goal }) }, [plan])
+  useEffect(() => { analytics.capture('account_gate_shown', { goal: plan.goal, resumed }) }, [plan])
 
   const switchMode = (next) => { setMode(next); setError(null) }
 
@@ -116,11 +117,15 @@ function PlanAccountGate({ plan, buildInput }) {
 
     try {
       const build = await buildsApi.fromPreview(buildInput, plan)
-      analytics.capture('plan_saved_to_garage', { build_id: build.id, goal: plan.goal })
+      clearPendingPlan()
+      analytics.capture('plan_saved_to_garage', { build_id: build.id, goal: plan.goal, resumed })
       navigate(`/builds/${build.id}`, { replace: true })
     } catch (err) {
       analytics.capture('plan_save_failed', { status: err.status })
       if (err.status === 403) {
+        // This account already used its free build, so this plan can't be
+        // saved — drop it, or every planner visit would loop back here.
+        clearPendingPlan()
         analytics.capture('plan_limit_hit')
         setShowUpgrade(true)
       } else {
@@ -223,14 +228,22 @@ export default function PlanPreview() {
   // A plan is only ever written there by an explicit "Save this build"
   // click below, never silently, so this fallback only ever recovers a
   // plan the user actually chose to keep.
-  const [recovered] = useState(() => (!state?.plan ? getLocalPlan() : null))
-  const plan    = state?.plan    || recovered?.plan
-  const vehicle = state?.vehicle || recovered?.vehicle
+  // A direct/refreshed visit with no router state first looks for a plan
+  // still waiting on the account gate (lib/pendingPlan.js), then for a
+  // locally saved one.
+  const [source] = useState(() => {
+    if (state?.plan) return state
+    const pending = getPendingPlan()
+    return pending ? { ...pending, resumed: true } : null
+  })
+  const [recovered] = useState(() => (!source ? getLocalPlan() : null))
+  const plan    = source?.plan    || recovered?.plan
+  const vehicle = source?.vehicle || recovered?.vehicle
 
   // Gate only a freshly generated plan — a recovered (saved) one was
   // already seen. No skip, so the gate only ever ends in a redirect to
   // /builds/:id; buildInput (Planner.jsx) is what that save needs.
-  const gated = Boolean(state?.plan && state?.buildInput)
+  const gated = Boolean(source?.plan && source?.buildInput)
   const [saved, setSaved]           = useState(() => Boolean(recovered))
   const [shareState, setShareState] = useState('idle')   // 'idle' | 'copied' | 'error'
 
@@ -245,7 +258,7 @@ export default function PlanPreview() {
 
   if (!plan) return <Navigate to="/planner" replace />
 
-  if (gated) return <PlanAccountGate plan={plan} buildInput={state.buildInput} />
+  if (gated) return <PlanAccountGate plan={plan} buildInput={source.buildInput} resumed={Boolean(source.resumed)} />
 
   const handleSave = () => {
     const success = saveLocalPlan(plan, vehicle)

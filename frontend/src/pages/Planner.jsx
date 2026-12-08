@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { buildsApi, plansApi, vehiclesApi } from '../services/api'
 import { useAuth } from '../contexts/AuthContext'
 import * as analytics from '../services/analytics'
@@ -7,6 +7,7 @@ import { Spinner } from '../components/ui/Spinner'
 import { Button } from '../components/ui/Button'
 import { Alert } from '../components/ui/Alert'
 import UpgradePromptModal from '../components/UpgradePromptModal'
+import { getPendingPlan, savePendingPlan } from '../lib/pendingPlan'
 import clsx from 'clsx'
 
 /* ─── Vehicle data ───
@@ -550,6 +551,11 @@ export default function Planner() {
   // already was the platform step. Read once; Back still reaches step 0.
   const { state: navState } = useLocation()
   const [prefill] = useState(() => navState?.vehicle || null)
+  // A generated plan that was never saved to an account (the visitor left
+  // the account gate) — send them back to that gate with it rather than
+  // through the planner again, where the one-per-browser preview limit
+  // would block them before they ever saw it. See lib/pendingPlan.js.
+  const [pending] = useState(() => getPendingPlan())
   const [step,    setStep]    = useState(prefill ? 1 : 0)
   const [loading, setLoading] = useState(false)
   const [error,   setError]   = useState(null)
@@ -576,6 +582,7 @@ export default function Planner() {
   // never step 2 is a drop-off, visible directly as a funnel step gap once
   // this data is in PostHog. No separate "abandoned" event needed.
   useEffect(() => {
+    if (pending) return
     analytics.capture('planner_step_viewed', { step_index: step, step_name: STEPS[step] })
   }, [step])
 
@@ -584,6 +591,7 @@ export default function Planner() {
   // separate rather than inferring "started" from step_index===0 so a
   // PostHog funnel can use this as its own unambiguous first step.
   useEffect(() => {
+    if (pending) return
     analytics.capture('planner_started', { from_landing_picker: Boolean(prefill) })
     // Keeps vehicle_submitted a complete funnel step when step 0 is skipped.
     if (prefill) {
@@ -659,7 +667,9 @@ export default function Planner() {
         })
         // buildInput lets the plan page's account gate save this exact plan
         // into the new account's garage (POST /api/builds/from-preview).
-        navigate('/plan/preview', { state: { plan, buildInput: payload, vehicle: { year: payload.year, make: payload.make, model: payload.model } } })
+        const generated = { plan, buildInput: payload, vehicle: { year: payload.year, make: payload.make, model: payload.model } }
+        savePendingPlan(generated)
+        navigate('/plan/preview', { state: generated })
         localStorage.setItem('cm_preview_used', 'true')
         return
       }
@@ -684,6 +694,8 @@ export default function Planner() {
       setLoading(false)
     }
   }
+
+  if (pending) return <Navigate to="/plan/preview" replace state={{ ...pending, resumed: true }} />
 
   const vehicleLabel = [form.year, form.make, form.model].filter(Boolean).join(' ')
 
