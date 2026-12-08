@@ -2,7 +2,7 @@
 # User ORM model + Pydantic auth schemas
 
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, DateTime, Boolean, ForeignKey
+from sqlalchemy import Column, Integer, String, DateTime, Boolean, ForeignKey, JSON
 from sqlalchemy.orm import relationship
 from core.database import Base
 from pydantic import BaseModel, Field, field_validator
@@ -61,6 +61,27 @@ class RefreshToken(Base):
 
     user = relationship("User")
 
+
+
+class MagicLinkRequest(Base):
+    """Passwordless sign-in link, requested from the plan page's account
+    gate (pages/PlanPreview.jsx). Separate from ActionToken because the
+    account may not exist yet — the user is created only when the link is
+    actually opened, so an unclicked request leaves no half-made account.
+
+    pending_build carries the anonymous preview plan ({"build": BuildCreate,
+    "plan": ModPlan}) server-side, because the link is usually opened in a
+    different browser (Mail/Safari) than the one that generated the plan
+    (Instagram's in-app browser) — that browser's localStorage never sees it."""
+    __tablename__ = "magic_link_requests"
+
+    id            = Column(Integer, primary_key=True, index=True)
+    email         = Column(String(255), nullable=False, index=True)
+    token_hash    = Column(String(64), nullable=False, unique=True, index=True)
+    pending_build = Column(JSON, nullable=True)
+    expires_at    = Column(DateTime, nullable=False)
+    used_at       = Column(DateTime, nullable=True)
+    created_at    = Column(DateTime, default=datetime.utcnow)
 
 class ActionToken(Base):
     """Single-use, time-limited tokens for email verification and password

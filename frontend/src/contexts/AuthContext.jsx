@@ -46,6 +46,15 @@ export function AuthProvider({ children }) {
     return data
   }
 
+  // For sessions issued outside login()/signup() — the magic link
+  // (pages/MagicLink.jsx).
+  const adoptSession = (data) => {
+    persistSession(data)
+    setUser(data.user)
+    analytics.identify(data.user)
+    analytics.startSessionRecording()
+  }
+
   const refreshUser = async () => {
     try {
       const freshUser = await authApi.me();
@@ -76,6 +85,7 @@ export function AuthProvider({ children }) {
         ready,
         login,
         signup,
+        adoptSession,
         logout,
         refreshUser,
         resendVerification,

@@ -3,7 +3,9 @@
 # email verification, forgot/reset password.
 
 import logging
+import re
 from datetime import datetime, timedelta
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -19,8 +21,13 @@ from core.security import (
     REFRESH_TOKEN_TTL_DAYS, EMAIL_VERIFICATION_TTL_HOURS, PASSWORD_RESET_TTL_HOURS,
 )
 from core.rate_limit import RateLimiter
+from pydantic import BaseModel, Field, field_validator
+
+from models.build import BuildCreate
+from models.recommendation import ModPlan
+from services.build_service import save_preview_build, MAX_SAVED_PREVIEW_MODS
 from models.user import (
-    User, RefreshToken, ActionToken,
+    User, RefreshToken, ActionToken, MagicLinkRequest,
     UserCreate, UserLogin, UserResponse, Token,
     ForgotPasswordRequest, ResetPasswordRequest, VerifyEmailRequest,
 )
@@ -40,6 +47,13 @@ forgot_password_rate_limit     = RateLimiter(times=3,  seconds=3600, scope="forg
 reset_password_rate_limit      = RateLimiter(times=5,  seconds=3600, scope="reset-password")
 resend_verification_rate_limit = RateLimiter(times=3,  seconds=3600, scope="resend-verification")
 verify_email_rate_limit        = RateLimiter(times=10, seconds=3600, scope="verify-email")
+# Sends a real email per call, like forgot-password.
+magic_link_rate_limit          = RateLimiter(times=5,  seconds=3600, scope="magic-link")
+magic_link_verify_rate_limit   = RateLimiter(times=10, seconds=3600, scope="magic-link-verify")
+
+# Long enough to survive "I'll check my email later" — the link also carries
+# the plan the visitor generated. Single-use, like every other emailed link.
+MAGIC_LINK_TTL_HOURS = 24
 
 
 # ── Dependency: current user from access token ─────────────────────────────────
@@ -441,3 +455,144 @@ def reset_password(data: ResetPasswordRequest, db: Session = Depends(get_db)):
     db.commit()
     analytics.capture("password_reset", distinct_id=user.id)
     return {"detail": "Password reset. Please log in with your new password."}
+
+
+# ── Magic link (passwordless) ─────────────────────────────────────────────────
+# The plan page's account gate (pages/PlanPreview.jsx). Most ad visitors are
+# in Instagram's in-app browser on iPhone, where creating a password is
+# painful — so it's email only. The account is created when the link is
+# opened, and the preview plan rides along server-side because the link
+# opens in a different browser than the one that generated it.
+
+_EMAIL_RE = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
+
+
+class MagicLinkBody(BaseModel):
+    email: str = Field(..., min_length=3, max_length=255)
+    # Both or neither: the anonymous preview to save into the garage.
+    build: Optional[BuildCreate] = None
+    plan:  Optional[ModPlan] = None
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, v: str) -> str:
+        v = v.strip().lower()
+        if not re.match(_EMAIL_RE, v):
+            raise ValueError("Invalid email address")
+        return v
+
+
+class MagicLinkVerifyResponse(Token):
+    build_id:        Optional[int] = None
+    # The account already used its free build, so the plan wasn't saved.
+    build_limit_hit: bool = False
+
+
+def _send_magic_link_email(email: str, raw_token: str, plan: Optional[ModPlan]) -> None:
+    link = f"{settings.frontend_url}/auth/magic?token={raw_token}"
+    if plan is not None:
+        vehicle = f"{plan.year} {plan.make} {plan.model}"
+        subject = f"Your {vehicle} build plan"
+        intro = f"Your full {vehicle} build plan is ready. Tap the link to open it — it's saved to your free CarMods AI garage:"
+    else:
+        subject = "Your CarMods AI sign-in link"
+        intro = "Tap the link to sign in to CarMods AI:"
+    send_email(
+        to=email,
+        subject=subject,
+        text=(
+            f"{intro}\n{link}\n\n"
+            f"This link works once and expires in {MAGIC_LINK_TTL_HOURS} hours. "
+            f"If you didn't request it, you can ignore this email."
+        ),
+    )
+
+
+@router.post("/magic-link", status_code=202, dependencies=[Depends(magic_link_rate_limit)])
+def request_magic_link(data: MagicLinkBody, db: Session = Depends(get_db)):
+    """Emails a single-use sign-in link. Doesn't reveal whether an account
+    exists — the same link signs in an existing account or creates one."""
+    if (data.build is None) != (data.plan is None):
+        raise HTTPException(status_code=422, detail="Send both build and plan, or neither")
+    if data.plan is not None and len(data.plan.mods) > MAX_SAVED_PREVIEW_MODS:
+        raise HTTPException(status_code=422, detail="Too many mods in plan")
+
+    raw = generate_opaque_token()
+    db.add(MagicLinkRequest(
+        email=data.email,
+        token_hash=hash_opaque_token(raw),
+        pending_build=(
+            {"build": data.build.model_dump(), "plan": data.plan.model_dump()}
+            if data.plan is not None else None
+        ),
+        expires_at=datetime.utcnow() + timedelta(hours=MAGIC_LINK_TTL_HOURS),
+    ))
+    db.commit()
+
+    _send_magic_link_email(data.email, raw, data.plan)
+    analytics.capture("magic_link_requested", {"with_plan": data.plan is not None})
+    return {"sent": True}
+
+
+class MagicLinkVerifyBody(BaseModel):
+    token: str = Field(..., min_length=1)
+
+
+@router.post("/magic-link/verify", response_model=MagicLinkVerifyResponse,
+             dependencies=[Depends(magic_link_verify_rate_limit)])
+def verify_magic_link(data: MagicLinkVerifyBody, request: Request, response: Response,
+                      db: Session = Depends(get_db)):
+    row = (
+        db.query(MagicLinkRequest)
+        .filter(MagicLinkRequest.token_hash == hash_opaque_token(data.token))
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=400, detail="This link is invalid.")
+    if row.used_at is not None:
+        raise HTTPException(status_code=400, detail="This link has already been used.")
+    if row.expires_at < datetime.utcnow():
+        raise HTTPException(status_code=400, detail="This link has expired. Please request a new one.")
+    row.used_at = datetime.utcnow()
+    db.commit()
+
+    user = db.query(User).filter(User.email == row.email).first()
+    is_new = user is None
+    if is_new:
+        # No password: an unguessable random one is stored (the column is
+        # required). They can set a real one any time via forgot-password.
+        user = User(
+            name=row.email.split("@")[0][:200] or "Driver",
+            email=row.email,
+            password_hash=hash_password(generate_opaque_token()),
+            email_verified=True,   # opening the emailed link proves the inbox
+        )
+        db.add(user)
+    elif not user.is_active:
+        raise HTTPException(status_code=403, detail="Account disabled")
+    else:
+        user.email_verified = True
+    user.last_login_at = datetime.utcnow()
+    db.commit()
+    db.refresh(user)
+
+    build_id, limit_hit = None, False
+    if row.pending_build:
+        try:
+            build = save_preview_build(
+                db, BuildCreate(**row.pending_build["build"]), ModPlan(**row.pending_build["plan"]), user,
+            )
+            build_id = build.id
+        except HTTPException as e:
+            if e.status_code != 403:
+                raise
+            limit_hit = True
+
+    with analytics.request_context(user.id):
+        analytics.identify(user.id, {"email": user.email, "name": user.name, "plan": user.plan})
+        analytics.capture("user_signed_up" if is_new else "user_logged_in", {"method": "magic_link"})
+        if build_id is not None:
+            analytics.capture("build_saved_from_preview", {"method": "magic_link", "build_id": build_id})
+
+    token = _issue_session(db, user, request, response)
+    return MagicLinkVerifyResponse(**token.model_dump(), build_id=build_id, build_limit_hit=limit_hit)

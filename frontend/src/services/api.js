@@ -196,6 +196,11 @@ export const authApi = {
   signup: (name, email, password) =>
     api.post('/api/auth/signup', { name, email, password }),
   me: () => api.get('/api/auth/me'),
+  // Passwordless: emails a sign-in link. build+plan (optional) is the
+  // anonymous preview to save into the garage when the link is opened.
+  requestMagicLink: (email, build, plan) =>
+    api.post('/api/auth/magic-link', { email, build, plan }),
+  verifyMagicLink: (token) => api.post('/api/auth/magic-link/verify', { token }),
 
   // refresh_token itself travels as an httpOnly cookie the browser attaches
   // automatically (hence withCredentials above) — these two calls just need

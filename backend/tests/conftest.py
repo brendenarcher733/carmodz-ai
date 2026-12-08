@@ -68,6 +68,8 @@ _RATE_LIMITERS = [
     auth_router.reset_password_rate_limit,
     auth_router.resend_verification_rate_limit,
     auth_router.verify_email_rate_limit,
+    auth_router.magic_link_rate_limit,
+    auth_router.magic_link_verify_rate_limit,
     plans_router.preview_rate_limit,
     plans_router.email_plan_rate_limit,
     guides_router.guide_rate_limit,

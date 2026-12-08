@@ -8,7 +8,7 @@ import { ModCard } from '../components/ui/ModCard'
 import * as analytics from '../services/analytics'
 import { saveLocalPlan, getLocalPlan } from '../lib/savedPlan'
 import { clearPendingPlan, getPendingPlan } from '../lib/pendingPlan'
-import { buildsApi, plansApi } from '../services/api'
+import { authApi, buildsApi, plansApi } from '../services/api'
 
 /* ─── "Email me this plan" — a lightweight lead capture, not an account.
    Sits as its own inline card directly under the plan output (the mods
@@ -66,59 +66,56 @@ function EmailPlanPrompt({ plan }) {
   )
 }
 
-/* ─── Account gate — sits between generation finishing and the plan
-   showing. No skip: creating a free account (or signing in) is how the plan
-   is kept. On success the exact plan already generated is saved to the new
-   garage via POST /api/builds/from-preview (no second AI call) and the
-   visitor lands on /builds/:id with the stage tracker. A free account that
-   already has its one build gets a 403 there — the same upgrade prompt as
-   any second build. */
-function PlanAccountGate({ plan, buildInput, resumed }) {
+/* ─── Account gate — sits between generation finishing and the full plan.
+   The first FREE_MODS mods show in full as proof the plan is real; the rest
+   are blurred behind this card. Email only, no password: most ad visitors
+   are in Instagram's in-app browser on iPhone, where creating a password is
+   painful. POST /api/auth/magic-link emails a single-use link that carries
+   this plan server-side (the link usually opens in Mail/Safari, a different
+   browser); opening it creates the account if needed and saves the plan to
+   the garage (pages/MagicLink.jsx). No skip.
+
+   Already signed in (e.g. returning with a pending plan) skips the email:
+   the plan saves directly via POST /api/builds/from-preview. */
+const FREE_MODS = 2
+
+function PlanGateCard({ plan, buildInput, resumed }) {
   const navigate = useNavigate()
-  const { user, signup, login } = useAuth()
-  const [mode, setMode]         = useState('signup')   // 'signup' | 'login'
-  const [email, setEmail]       = useState('')
-  const [password, setPassword] = useState('')
-  const [busy, setBusy]         = useState(false)
-  const [error, setError]       = useState(null)
+  const { user } = useAuth()
+  const [email, setEmail]   = useState('')
+  const [status, setStatus] = useState('idle')   // idle | sending | sent
+  const [error, setError]   = useState(null)
   const [showUpgrade, setShowUpgrade] = useState(false)
 
-  useEffect(() => { analytics.capture('account_gate_shown', { goal: plan.goal, resumed }) }, [plan])
+  useEffect(() => {
+    analytics.capture('account_gate_shown', {
+      goal: plan.goal, resumed, signed_in: Boolean(user),
+      mods_total: plan.mods.length, mods_visible: Math.min(FREE_MODS, plan.mods.length),
+    })
+  }, [plan])
 
-  const switchMode = (next) => { setMode(next); setError(null) }
-
-  const handleSubmit = async (e) => {
+  const sendLink = async (e) => {
     e.preventDefault()
-    setBusy(true); setError(null)
-
-    // Already signed in (e.g. a retry after a failed save) skips straight
-    // to saving.
-    if (!user) {
-      try {
-        if (mode === 'signup') {
-          await signup(email.split('@')[0] || 'Driver', email, password)
-          analytics.capture('account_gate_signed_up', { goal: plan.goal })
-        } else {
-          await login(email, password)
-          analytics.capture('account_gate_signed_in', { goal: plan.goal })
-        }
-      } catch (err) {
-        if (mode === 'signup' && err.status === 409) {
-          setMode('login')
-          setError('You already have an account — sign in to save this plan.')
-        } else {
-          setError(err.message || 'Something went wrong — try again.')
-        }
-        analytics.capture('account_gate_auth_failed', { mode, status: err.status })
-        setBusy(false)
-        return
-      }
+    setStatus('sending'); setError(null)
+    try {
+      await authApi.requestMagicLink(email, buildInput, plan)
+      analytics.capture('magic_link_requested', { goal: plan.goal, resumed })
+      setStatus('sent')
+    } catch (err) {
+      analytics.capture('magic_link_request_failed', { status: err.status })
+      setError(err.status === 429
+        ? 'Too many tries — wait a bit and try again.'
+        : (err.message || "Couldn't send that — check the email and try again."))
+      setStatus('idle')
     }
+  }
 
+  const saveSignedIn = async () => {
+    setStatus('sending'); setError(null)
     try {
       const build = await buildsApi.fromPreview(buildInput, plan)
       clearPendingPlan()
-      analytics.capture('plan_saved_to_garage', { build_id: build.id, goal: plan.goal, resumed })
+      analytics.capture('plan_saved_to_garage', { build_id: build.id, goal: plan.goal, resumed, method: 'signed_in' })
       navigate(`/builds/${build.id}`, { replace: true })
     } catch (err) {
       analytics.capture('plan_save_failed', { status: err.status })
@@ -129,40 +126,53 @@ function PlanAccountGate({ plan, buildInput, resumed }) {
         analytics.capture('plan_limit_hit')
         setShowUpgrade(true)
       } else {
-        setError("You're signed in, but we couldn't save the plan — tap Save my plan to retry.")
+        setError("We couldn't save the plan — tap Save my plan to retry.")
       }
-      setBusy(false)
+      setStatus('idle')
     }
   }
 
-  const isSignup = mode === 'signup' && !user
+  const hidden = Math.max(0, plan.mods.length - FREE_MODS)
 
   return (
-    <div className="fixed inset-0 z-[60] bg-obsidian flex items-center justify-center px-6 overflow-y-auto">
+    <div id="plan-gate" className="scroll-mt-24">
+    <Card padding="lg" className="relative shadow-2xl border-accent/30">
       {showUpgrade && (
         <UpgradePromptModal onClose={() => navigate('/builds', { replace: true })} />
       )}
-      <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[600px] h-[400px] bg-accent/[0.08] rounded-full blur-[120px] pointer-events-none" />
-      <div className="relative w-full max-w-md py-10 animate-fade-in">
-        <p className="eyebrow mb-3">
-          {plan.year} {plan.make} {plan.model}
-        </p>
-        <h1 className="font-display font-black text-white text-4xl tracking-tight leading-tight mb-3">
-          Your plan is ready.
-        </h1>
-        <p className="text-body text-base leading-relaxed mb-8">
-          {user
-            ? 'Save it to your garage to see it.'
-            : isSignup
-              ? 'Create a free account to save it to your garage.'
-              : 'Sign in to save it to your garage.'}
-        </p>
 
-        <form onSubmit={handleSubmit} className="space-y-3">
-          {/* 16px+ font (text-lg) on both inputs keeps iOS Safari from
-              zooming on focus. */}
-          {!user && (
-            <>
+      {status === 'sent' ? (
+        <div role="status">
+          <h2 className="font-display font-black text-white text-2xl tracking-tight mb-2">Check your email.</h2>
+          <p className="text-body text-base leading-relaxed mb-5">
+            We sent a link to <span className="text-white font-semibold break-all">{email}</span>.
+            Tap it to open your full plan — it's saved to your free garage.
+          </p>
+          <button
+            type="button"
+            onClick={() => { setStatus('idle'); analytics.capture('magic_link_change_email') }}
+            className="focus-ring rounded-md text-sm text-muted hover:text-body underline underline-offset-2 py-2"
+          >
+            Wrong email? Send it again
+          </button>
+        </div>
+      ) : (
+        <>
+          <h2 className="font-display font-black text-white text-2xl tracking-tight mb-2">Your plan is ready.</h2>
+          <p className="text-body text-base leading-relaxed mb-5">
+            {hidden > 0 ? `${hidden} more mod${hidden === 1 ? '' : 's'} in your plan. ` : ''}
+            {user
+              ? 'Save it to your garage to see the full plan.'
+              : "Enter your email and we'll send a link to your full plan — saved to your free garage."}
+          </p>
+
+          {user ? (
+            <Button onClick={saveSignedIn} size="xl" loading={status === 'sending'} className="w-full">
+              Save my plan
+            </Button>
+          ) : (
+            <form onSubmit={sendLink} className="space-y-3">
+              {/* 16px+ font (text-lg) keeps iOS Safari from zooming on focus. */}
               <input
                 type="email"
                 inputMode="email"
@@ -177,43 +187,16 @@ function PlanAccountGate({ plan, buildInput, resumed }) {
                 aria-label="Email address"
                 className="field-input w-full !text-lg !py-4 !px-4"
               />
-              <input
-                type="password"
-                required
-                minLength={isSignup ? 8 : undefined}
-                autoComplete={isSignup ? 'new-password' : 'current-password'}
-                placeholder={isSignup ? 'Password (8+ characters)' : 'Password'}
-                value={password}
-                onChange={e => setPassword(e.target.value)}
-                aria-label="Password"
-                className="field-input w-full !text-lg !py-4 !px-4"
-              />
-            </>
+              <Button type="submit" variant="primary" size="xl" loading={status === 'sending'} className="w-full">
+                Email me my full plan
+              </Button>
+              <p className="text-xs text-muted text-center">No password. Free. Works for existing accounts too.</p>
+            </form>
           )}
-          {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
-          <Button type="submit" variant="primary" size="xl" loading={busy} className="w-full">
-            Save my plan
-          </Button>
-        </form>
-
-        {!user && (
-          <p className="mt-6 text-center text-sm text-muted">
-            {isSignup ? (
-              <>Already have an account?{' '}
-                <button type="button" onClick={() => switchMode('login')} className="focus-ring rounded-md text-white underline underline-offset-2 py-2">
-                  Sign in
-                </button>
-              </>
-            ) : (
-              <>New here?{' '}
-                <button type="button" onClick={() => switchMode('signup')} className="focus-ring rounded-md text-white underline underline-offset-2 py-2">
-                  Create a free account
-                </button>
-              </>
-            )}
-          </p>
-        )}
-      </div>
+          {error && <p role="alert" className="text-sm text-red-400 mt-3">{error}</p>}
+        </>
+      )}
+    </Card>
     </div>
   )
 }
@@ -241,8 +224,7 @@ export default function PlanPreview() {
   const vehicle = source?.vehicle || recovered?.vehicle
 
   // Gate only a freshly generated plan — a recovered (saved) one was
-  // already seen. No skip, so the gate only ever ends in a redirect to
-  // /builds/:id; buildInput (Planner.jsx) is what that save needs.
+  // already seen. buildInput (Planner.jsx) is what saving it needs.
   const gated = Boolean(source?.plan && source?.buildInput)
   const [saved, setSaved]           = useState(() => Boolean(recovered))
   const [shareState, setShareState] = useState('idle')   // 'idle' | 'copied' | 'error'
@@ -252,13 +234,29 @@ export default function PlanPreview() {
   // lazy-initialized `recovered`, never recreated) — this only re-fires if
   // the actual plan changes, not on every render, so a save/share click
   // afterward can't cause a duplicate view event.
-  // Only fires when the plan itself is shown here (never behind the gate —
-  // a gated plan is viewed on /builds/:id instead).
+  // Only the ungated (full) plan counts as viewed — a gated one is viewed
+  // on /builds/:id once saved.
   useEffect(() => { if (plan && !gated) analytics.capture('plan_viewed') }, [plan, gated])
 
-  if (!plan) return <Navigate to="/planner" replace />
+  // The gate card sits below the free mods, which are tall on a phone — a
+  // pinned bar points to it until it's on screen.
+  const [gateInView, setGateInView] = useState(false)
+  useEffect(() => {
+    if (!gated) return
+    const el = document.getElementById('plan-gate')
+    if (!el || typeof IntersectionObserver === 'undefined') return
+    const io = new IntersectionObserver(([entry]) => setGateInView(entry.isIntersecting), { threshold: 0.2 })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [gated])
 
-  if (gated) return <PlanAccountGate plan={plan} buildInput={source.buildInput} resumed={Boolean(source.resumed)} />
+  const jumpToGate = () => {
+    analytics.capture('gate_jump_clicked')
+    document.getElementById('plan-gate')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    document.querySelector('#plan-gate input[type=email]')?.focus({ preventScroll: true })
+  }
+
+  if (!plan) return <Navigate to="/planner" replace />
 
   const handleSave = () => {
     const success = saveLocalPlan(plan, vehicle)
@@ -379,31 +377,60 @@ export default function PlanPreview() {
           <p className="text-body text-sm mb-6">{plan.budget_warning}</p>
         )}
 
-        {/* The email prompt sits after the first few mods rather than at the
-            very bottom — no plan viewer had reached it yet, and mobile ad
-            traffic rarely scrolls to the end of a page. */}
-        <div className="space-y-4 mb-10">
-          {plan.mods.slice(0, EMAIL_PROMPT_AFTER).map((mod, i) => (
-            <ModCard key={`${mod.name}-${i}`} mod={mod} index={i} vehicle={vehicle} />
-          ))}
-        </div>
+        {gated ? (
+          <>
+            {/* Proof first: the opening mods in full, the rest blurred
+                behind the gate card. */}
+            <div className="space-y-4 mb-6">
+              {plan.mods.slice(0, FREE_MODS).map((mod, i) => (
+                <ModCard key={`${mod.name}-${i}`} mod={mod} index={i} vehicle={vehicle} />
+              ))}
+            </div>
+            {/* min-h keeps the absolutely positioned card inside this block
+                when only one or two mods sit blurred behind it. */}
+            <div className={`relative mb-10 ${plan.mods.length > FREE_MODS ? 'min-h-[600px]' : ''}`}>
+              {plan.mods.length > FREE_MODS && (
+                <div aria-hidden="true" className="space-y-4 blur-md select-none pointer-events-none opacity-60 max-h-[560px] overflow-hidden">
+                  {plan.mods.slice(FREE_MODS, FREE_MODS + 3).map((mod, i) => (
+                    <ModCard key={`${mod.name}-${i + FREE_MODS}`} mod={mod} index={i + FREE_MODS} vehicle={vehicle} />
+                  ))}
+                </div>
+              )}
+              {/* Offset so a strip of blurred mod shows above the card. */}
+              <div className={plan.mods.length > FREE_MODS ? 'absolute inset-x-0 top-28' : ''}>
+                <PlanGateCard plan={plan} buildInput={source.buildInput} resumed={Boolean(source.resumed)} />
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            {/* The email prompt sits after the first few mods rather than at the
+                very bottom — no plan viewer had reached it yet, and mobile ad
+                traffic rarely scrolls to the end of a page. */}
+            <div className="space-y-4 mb-10">
+              {plan.mods.slice(0, EMAIL_PROMPT_AFTER).map((mod, i) => (
+                <ModCard key={`${mod.name}-${i}`} mod={mod} index={i} vehicle={vehicle} />
+              ))}
+            </div>
 
-        <EmailPlanPrompt plan={plan} />
+            <EmailPlanPrompt plan={plan} />
 
-        {plan.mods.length > EMAIL_PROMPT_AFTER && (
-          <div className="space-y-4 mb-10">
-            {plan.mods.slice(EMAIL_PROMPT_AFTER).map((mod, i) => (
-              <ModCard
-                key={`${mod.name}-${i + EMAIL_PROMPT_AFTER}`}
-                mod={mod}
-                index={i + EMAIL_PROMPT_AFTER}
-                vehicle={vehicle}
-              />
-            ))}
-          </div>
+            {plan.mods.length > EMAIL_PROMPT_AFTER && (
+              <div className="space-y-4 mb-10">
+                {plan.mods.slice(EMAIL_PROMPT_AFTER).map((mod, i) => (
+                  <ModCard
+                    key={`${mod.name}-${i + EMAIL_PROMPT_AFTER}`}
+                    mod={mod}
+                    index={i + EMAIL_PROMPT_AFTER}
+                    vehicle={vehicle}
+                  />
+                ))}
+              </div>
+            )}
+          </>
         )}
 
-        <Card padding="lg" className="text-center">
+        {!gated && <Card padding="lg" className="text-center">
           <p className="text-body text-sm mb-5">
             {saved
               ? 'Saved on this device — it’ll be here next time you visit from this browser.'
@@ -429,8 +456,19 @@ export default function PlanPreview() {
               <path d="M3 9L9 3M5 3h4v4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
             </svg>
           </Link>
-        </Card>
+        </Card>}
       </div>
+
+      {gated && !gateInView && (
+        <div
+          className="fixed inset-x-0 z-40 px-4 pb-3 pt-2 animate-fade-in"
+          style={{ bottom: 'var(--bottom-nav-height)' }}
+        >
+          <Button onClick={jumpToGate} size="xl" className="w-full max-w-md mx-auto shadow-glow flex">
+            Get my full plan ↓
+          </Button>
+        </div>
+      )}
     </div>
   )
 }

@@ -16,7 +16,7 @@ from routers.auth import get_current_user
 from services.ai_service import generate_stage_transition_message
 from services.build_service import (
     create_build, get_build, get_all_builds, delete_build, get_build_plan,
-    toggle_favourite, get_garage_stats, retry_build_generation, save_preview_build,
+    toggle_favourite, get_garage_stats, retry_build_generation, save_preview_build, MAX_SAVED_PREVIEW_MODS,
 )
 
 logger = logging.getLogger(__name__)
@@ -86,9 +86,6 @@ class SavePreviewRequest(BaseModel):
     build: BuildCreate
     plan:  ModPlan
 
-
-# A real generated plan is ~5-12 mods; this only bounds a hand-crafted body.
-MAX_SAVED_PREVIEW_MODS = 30
 
 
 @router.post("/from-preview", response_model=BuildResponse, status_code=201)

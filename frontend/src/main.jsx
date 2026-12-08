@@ -19,6 +19,7 @@ import Signup          from './pages/Signup'
 import ForgotPassword  from './pages/ForgotPassword'
 import ResetPassword   from './pages/ResetPassword'
 import VerifyEmail     from './pages/VerifyEmail'
+import MagicLink       from './pages/MagicLink'
 import ExampleBuild    from './pages/ExampleBuild'
 import Admin           from './pages/Admin'
 import Analytics       from './pages/Analytics'
@@ -66,6 +67,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/reset-password"  element={<ResetPassword />}  />
           <Route path="/verify-email"    element={<VerifyEmail />}    />
+          <Route path="/auth/magic"      element={<MagicLink />}      />
           <Route
             path="*"
             element={

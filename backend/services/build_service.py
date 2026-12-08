@@ -83,6 +83,10 @@ def persist_recommendations(db: Session, build: Build, mods: list[EvaluatedModRe
         ))
 
 
+# A real generated plan is ~5-12 mods; this only bounds a hand-crafted body.
+MAX_SAVED_PREVIEW_MODS = 30
+
+
 def save_preview_build(db: Session, data: BuildCreate, plan: ModPlan, user: User) -> Build:
     """Saves a plan the visitor already generated (and saw) anonymously via
     POST /api/plans/preview into their new garage — no second AI call, and
