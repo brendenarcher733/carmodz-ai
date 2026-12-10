@@ -567,9 +567,15 @@ export default function Planner() {
   // below can see it — step 0 validates free text instead of a catalog pick
   // while this is on (see UnlistedVehicleForm).
   const [unlisted, setUnlisted] = useState(false)
+  // Budget & Goal step: the typed-amount field and full goal list stay
+  // collapsed until asked for, so the default path is one budget tap.
+  const [showCustomBudget, setShowCustomBudget] = useState(false)
+  const [showGoals, setShowGoals] = useState(false)
   const [form,    setForm]    = useState({
     title: '', year: prefill?.year || '', make: prefill?.make || '', model: prefill?.model || '', waitlist_email: '',
-    budget: '', goal: '', experience: 'intermediate',
+    // Pre-selected: the most-picked goal among ad visitors. 6 of 19 quit
+    // this step when it asked for a budget AND a pick from 9 goals.
+    budget: '', goal: 'street performance', experience: 'intermediate',
     categories: [], is_daily: true, notes: '',
   })
 
@@ -753,41 +759,56 @@ export default function Planner() {
             <h2 className="font-display font-black text-white text-2xl tracking-tight mb-2">
               What's your budget?
             </h2>
-            <p className="text-body text-sm mb-8">And what are you trying to achieve with this build?</p>
+            <p className="text-body text-sm mb-6">The total you want to spend on mods.</p>
 
             <div className="mb-8">
-              <label className="field-label">Total Budget (USD)</label>
-              {/* One-tap picks — 2 of 5 drop-offs post-fix quit on this
-                  step, and a bare number field means a keyboard on mobile. */}
-              <div className="flex flex-wrap gap-2 mb-3">
+              <div className="grid grid-cols-2 gap-3">
                 {[1000, 2500, 5000, 10000].map(b => (
                   <button
                     key={b}
                     type="button"
-                    onClick={() => set('budget', String(b))}
+                    onClick={() => {
+                      set('budget', String(b)); setShowCustomBudget(false)
+                      // Continue sits below the fold on a phone — bring it
+                      // into view so the tap visibly leads somewhere.
+                      document.getElementById('planner-nav')?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+                    }}
                     className={clsx(
-                      'focus-ring px-4 py-2.5 rounded-xl border text-sm font-mono font-semibold transition-all duration-200',
+                      'focus-ring py-4 rounded-xl border text-lg font-mono font-semibold transition-all duration-200',
                       form.budget === String(b)
-                        ? 'bg-accent/10 border-accent/40 text-accent'
-                        : 'bg-surface border-white/[0.07] text-body hover:border-white/[0.14] hover:text-white',
+                        ? 'bg-accent/10 border-accent/50 text-accent'
+                        : 'bg-surface border-white/[0.08] text-white hover:border-white/[0.16]',
                     )}
                   >
                     ${b.toLocaleString()}
                   </button>
                 ))}
               </div>
-              <div className="relative max-w-xs">
-                <span className="absolute left-4 top-1/2 -translate-y-1/2 text-muted font-mono text-sm">$</span>
-                <input
-                  className="field-input pl-8"
-                  type="number"
-                  inputMode="numeric"
-                  placeholder="Or type an amount"
-                  min="1"
-                  value={form.budget}
-                  onChange={e => set('budget', e.target.value)}
-                />
-              </div>
+
+              {showCustomBudget ? (
+                <div className="relative max-w-xs mt-3">
+                  <span className="absolute left-4 top-1/2 -translate-y-1/2 text-muted font-mono text-base">$</span>
+                  {/* text-base (16px) keeps iOS Safari from zooming on focus. */}
+                  <input
+                    className="field-input pl-8 !text-base"
+                    type="number"
+                    inputMode="numeric"
+                    placeholder="Your amount"
+                    min="1"
+                    value={form.budget}
+                    onChange={e => set('budget', e.target.value)}
+                    autoFocus
+                  />
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => { setShowCustomBudget(true); analytics.capture('planner_custom_budget_opened') }}
+                  className="focus-ring rounded-md mt-3 text-sm text-muted hover:text-body underline underline-offset-2 py-2"
+                >
+                  Different amount
+                </button>
+              )}
               {form.budget && parseFloat(form.budget) < 500 && (
                 <p className="mt-2 text-amber-400/80 text-xs font-mono flex items-center gap-1.5">
                   <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M6 1l5 9H1l5-9z" stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round"/><path d="M6 5v2.5M6 8.5v.5" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round"/></svg>
@@ -797,25 +818,47 @@ export default function Planner() {
             </div>
 
             <div>
-              <label className="field-label mb-3">Build Goal</label>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
-                {GOALS.map(g => (
-                  <button
-                    key={g.value}
-                    type="button"
-                    onClick={() => set('goal', g.value)}
-                    className={clsx(
-                      'text-left p-4 rounded-xl border transition-all duration-200',
-                      form.goal === g.value
-                        ? 'bg-accent/10 border-accent/40 text-white'
-                        : 'bg-surface border-white/[0.07] text-body hover:border-white/[0.15] hover:bg-elevated',
-                    )}
-                  >
-                    <div className="font-display font-semibold text-sm mb-1 leading-snug">{g.label}</div>
-                    <div className="text-xs text-muted leading-snug">{g.desc}</div>
-                  </button>
-                ))}
+              {/* Goal defaults to Street Performance; the full list is one tap away. */}
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-surface px-4 py-3">
+                <div className="min-w-0">
+                  <div className="font-mono text-xs text-muted uppercase tracking-wider">Goal</div>
+                  <div className="font-display font-semibold text-white text-sm truncate">
+                    {GOALS.find(g => g.value === form.goal)?.label || 'Pick a goal'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!showGoals) analytics.capture('planner_goal_picker_opened')
+                    setShowGoals(v => !v)
+                  }}
+                  aria-expanded={showGoals}
+                  className="focus-ring rounded-md text-sm text-accent font-medium py-2 px-2 -mr-2 flex-shrink-0"
+                >
+                  {showGoals ? 'Done' : 'Change'}
+                </button>
               </div>
+
+              {showGoals && (
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 mt-3 animate-fade-in">
+                  {GOALS.map(g => (
+                    <button
+                      key={g.value}
+                      type="button"
+                      onClick={() => { set('goal', g.value); setShowGoals(false) }}
+                      className={clsx(
+                        'text-left p-4 rounded-xl border transition-all duration-200',
+                        form.goal === g.value
+                          ? 'bg-accent/10 border-accent/40 text-white'
+                          : 'bg-surface border-white/[0.07] text-body hover:border-white/[0.15] hover:bg-elevated',
+                      )}
+                    >
+                      <div className="font-display font-semibold text-sm mb-1 leading-snug">{g.label}</div>
+                      <div className="text-xs text-muted leading-snug">{g.desc}</div>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -936,7 +979,7 @@ export default function Planner() {
         )}
 
         {/* ── Navigation ── */}
-        <div className="flex items-center justify-between gap-4 mt-10 pt-8 border-t border-white/[0.05]">
+        <div id="planner-nav" className="flex items-center justify-between gap-4 mt-10 pt-8 border-t border-white/[0.05] scroll-mb-24">
           <button
             type="button"
             onClick={() => setStep(p => p - 1)}
