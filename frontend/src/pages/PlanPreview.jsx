@@ -159,9 +159,11 @@ function PlanGateCard({ plan, buildInput, resumed }) {
         </div>
       ) : (
         <>
-          <h2 className="font-display font-black text-white text-2xl tracking-tight mb-2">Your plan is ready.</h2>
+          <h2 className="font-display font-black text-white text-2xl tracking-tight mb-2">
+            {hidden > 0 ? `Unlock all ${plan.mods.length} mods.` : 'Your plan is ready.'}
+          </h2>
           <p className="text-body text-base leading-relaxed mb-5">
-            {hidden > 0 ? `${hidden} more mod${hidden === 1 ? '' : 's'} in your plan. ` : ''}
+            {hidden > 0 ? 'The exact parts, where to buy them, and install notes. ' : ''}
             {user
               ? 'Save it to your garage to see the full plan.'
               : "Enter your email and we'll send a link to your full plan — saved to your free garage."}
@@ -202,10 +204,51 @@ function PlanGateCard({ plan, buildInput, resumed }) {
   )
 }
 
+/* ─── The rest of the plan, outlined. Ad visitors left the gate within
+   seconds when everything past the first two mods was a blur — there was
+   nothing to want. Stage, category and price stay visible so the scope of
+   the build is clear; the part itself (the name is a specific brand and
+   part number) and the details are what the email unlocks. */
+function LockedOutline({ mods, startIndex }) {
+  if (!mods.length) return null
+  const min = mods.reduce((s, m) => s + (m.price_min || 0), 0)
+  const max = mods.reduce((s, m) => s + (m.price_max || 0), 0)
+  return (
+    <div className="mb-6">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 mb-3 px-1">
+        <h2 className="font-display font-bold text-white text-lg">
+          {mods.length} more mod{mods.length === 1 ? '' : 's'} in your plan
+        </h2>
+        <span className="font-mono text-sm text-muted">${min.toLocaleString()}–${max.toLocaleString()}</span>
+      </div>
+      <ol className="rounded-2xl border border-white/[0.07] bg-surface divide-y divide-white/[0.05]">
+        {mods.map((mod, i) => (
+          <li key={`${mod.name}-${i}`} className="flex items-center gap-3 px-4 py-3.5">
+            <span className="font-mono text-xs text-muted w-5 shrink-0">{startIndex + i + 1}</span>
+            <span className="font-mono text-[11px] font-semibold text-accent border border-accent/30 rounded px-1.5 py-0.5 shrink-0">S{mod.stage}</span>
+            <div className="min-w-0 flex-1">
+              <div className="text-white text-sm font-semibold capitalize truncate">{mod.category}</div>
+              <div aria-hidden="true" className="h-2.5 w-28 mt-1.5 rounded bg-white/10 blur-[2px]" />
+              <span className="sr-only">Part locked</span>
+            </div>
+            <span className="font-mono text-sm text-white shrink-0">
+              ${mod.price_min.toLocaleString()}–${mod.price_max.toLocaleString()}
+            </span>
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-muted shrink-0">
+              <rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" />
+            </svg>
+          </li>
+        ))}
+      </ol>
+    </div>
+  )
+}
+
 const EMAIL_PROMPT_AFTER = 3
 
 export default function PlanPreview() {
   const { state } = useLocation()
+  const { user } = useAuth()
 
   // Falls back to a previously-saved local plan only when there's no
   // router state at all (a direct/refreshed visit) — see lib/savedPlan.js.
@@ -354,6 +397,16 @@ export default function PlanPreview() {
 
       <div className="container-content pb-6 md:pb-12 relative z-10">
 
+        {/* A returning visitor who taps a year on the landing page is sent
+            back here (Planner.jsx) — without this it looked like the site
+            was broken, since they asked for a new plan and got the old one. */}
+        {gated && source.resumed && !user && (
+          <div role="status" className="mt-6 rounded-xl border border-accent/30 bg-accent/10 px-4 py-3 text-sm text-body">
+            <span className="text-white font-semibold">You already built a plan — here it is.</span>{' '}
+            Each visitor gets one free plan. Enter your email below to unlock the rest of it.
+          </div>
+        )}
+
         <Card padding="lg" className="mb-8 mt-8 flex flex-wrap gap-8">
           <div>
             <div className="font-mono text-xs text-muted uppercase tracking-wider mb-1">Estimated total</div>
@@ -387,20 +440,9 @@ export default function PlanPreview() {
                 <ModCard key={`${mod.name}-${i}`} mod={mod} index={i} vehicle={vehicle} />
               ))}
             </div>
-            {/* min-h keeps the absolutely positioned card inside this block
-                when only one or two mods sit blurred behind it. */}
-            <div className={`relative mb-10 ${plan.mods.length > FREE_MODS ? 'min-h-[600px]' : ''}`}>
-              {plan.mods.length > FREE_MODS && (
-                <div aria-hidden="true" className="space-y-4 blur-md select-none pointer-events-none opacity-60 max-h-[560px] overflow-hidden">
-                  {plan.mods.slice(FREE_MODS, FREE_MODS + 3).map((mod, i) => (
-                    <ModCard key={`${mod.name}-${i + FREE_MODS}`} mod={mod} index={i + FREE_MODS} vehicle={vehicle} />
-                  ))}
-                </div>
-              )}
-              {/* Offset so a strip of blurred mod shows above the card. */}
-              <div className={plan.mods.length > FREE_MODS ? 'absolute inset-x-0 top-28' : ''}>
-                <PlanGateCard plan={plan} buildInput={source.buildInput} resumed={Boolean(source.resumed)} />
-              </div>
+            <LockedOutline mods={plan.mods.slice(FREE_MODS)} startIndex={FREE_MODS} />
+            <div className="mb-10">
+              <PlanGateCard plan={plan} buildInput={source.buildInput} resumed={Boolean(source.resumed)} />
             </div>
           </>
         ) : (
